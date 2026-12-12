@@ -192,24 +192,24 @@ are described through factual capabilities.
 ## Runtime release identity
 
 The current source synchronizes official `openai/codex` main at
-`bb5b9c6240136de8ff4d30215e2341c44559aa04`. The engine stamp comes independently
-from the latest official stable release, `rust-v0.171.0` at
-`ccf9be8cc458bd6b8336fe84d68d8893f2691a5e`. Existing fork changes and previously
+`cc02805fc5bdf6690c3aae14678d5785c55909f8`. The engine stamp comes independently
+from the latest official stable release, `rust-v0.177.3` at
+`58a34cdec07973026e933ce8ee6d436df11d22b9`. Existing fork changes and previously
 integrated upstream commits remain in the merge history. The source includes
 unreleased main changes and fork extensions; it is not the stable release archive.
 
 `release-version` selects the official client version used for the executable,
 version header and User-Agent. Committed workspace and local Cargo.lock package
 versions remain the source placeholder `0.0.0`. Docker runs `prepare-release.py`
-in its build copy to stamp the exact official release `0.171.0`, including implicit
+in its build copy to stamp the exact official release `0.177.3`, including implicit
 workspace members, before compilation. The script also accepts already prepared
 stable manifests; it does not resolve or upgrade third-party dependencies. `cpa/capabilities/read` reports the compiled runtime version and selected
 upstream source commit as informational metadata. Client identity names remain
 unchanged; capabilities describe supported extension behavior.
 
 The official release contains two distinct targets: the `codex-cli` package
-builds `codex` (`codex-cli 0.171.0`), while the `codex-app-server` package builds
-`codex-app-server` (`codex-app-server 0.171.0`). The image uses the latter official
+builds `codex` (`codex-cli 0.177.3`), while the `codex-app-server` package builds
+`codex-app-server` (`codex-app-server 0.177.3`). The image uses the latter official
 target; it is not a renamed CLI. The supervisor's `initialize` response uses
 native client identity generation rather than a fork-specific User-Agent name.
 See [the official identity audit](../../codex-rs/app-server/docs/cpa-official-identity.md)

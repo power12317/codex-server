@@ -99,6 +99,7 @@ fn main() -> anyhow::Result<()> {
             managed_daemon,
             plugin_mcp_launch,
         } = AppServerArgs::parse();
+        config_overrides.legacy_keys().map_err(anyhow::Error::msg)?;
         if std::env::var_os("CODEX_CPA_AUTH_DIR").is_some()
             && std::env::var_os("CODEX_CPA_AUTH_FILE").is_none()
         {

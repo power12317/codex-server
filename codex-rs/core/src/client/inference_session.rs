@@ -180,7 +180,7 @@ impl InferenceSession {
             }
             .model_provider(config.model_provider.clone())
         });
-        let client = ModelClient::new(
+        let mut client = ModelClient::new(
             provider,
             AgentIdentityAuthPolicy::JwtOnly,
             ThreadId::from_string(&mapped.thread_id)?,
@@ -202,6 +202,8 @@ impl InferenceSession {
             config.workspace_routing_context(),
             Vec::new(),
         );
+        client.api_key_cyber_access_programs =
+            crate::cyber_access_program::ApiKeyCyberAccessPrograms::from_config(config);
         let mut metadata = CodexResponsesMetadata::new(
             installation_id.into(),
             mapped.session_id,

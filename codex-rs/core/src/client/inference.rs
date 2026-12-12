@@ -132,6 +132,12 @@ impl InferenceRequest {
                 text: optional(Some(request), "instructions")?.unwrap_or_default(),
                 ..Default::default()
             },
+            // A capability selection is caller-owned; entitlement is resolved later
+            // using this worker's native authentication, never client identity.
+            cyber_access_program: object(request, "access_programs")?
+                .map(|programs| optional(Some(programs), "cyber"))
+                .transpose()?
+                .flatten(),
             prompt_cache_ttl: parse_cache_ttl(request)?,
             ..Default::default()
         };
@@ -290,11 +296,12 @@ pub async fn prepare_inference_request(
     config: &crate::config::Config,
     model_info: &ModelInfo,
     request: &Map<String, Value>,
+    setup: &codex_model_provider::ResolvedProviderRequest,
 ) -> anyhow::Result<(Value, ApiResponsesOptions)> {
     let parsed = InferenceRequest::parse(config, request)?;
     let mut client = session.session.client.clone();
     client.request_controls = Some(Arc::new(parsed.controls));
-    let body = client.build_responses_request(
+    let mut body = client.build_responses_request(
         &parsed.prompt,
         model_info,
         parsed.effort,
@@ -303,7 +310,13 @@ pub async fn prepare_inference_request(
         &session.metadata,
         false,
     )?;
-    let options = ResponsesHttpExecutor::new(&client)
+    body.access_programs = crate::cyber_access_program::for_auth(
+        setup.auth.as_ref(),
+        parsed.prompt.cyber_access_program,
+        client.api_key_cyber_access_programs,
+    )?;
+    client.validate_required_cyber_access_program(body.access_programs)?;
+    let mut options = ResponsesHttpExecutor::new(&client)
         .build_responses_options(
             &session.session.turn_state,
             &session.metadata,
@@ -311,6 +324,25 @@ pub async fn prepare_inference_request(
             model_info.use_responses_lite,
         )
         .await;
+    let responses_headers = client.responses_headers(setup.auth.as_ref(), &model_info.slug);
+    if let Some(value) = client.build_routing_hint_header(
+        setup.auth.as_ref(),
+        &responses_headers,
+        &body.model,
+        body.service_tier.as_deref(),
+    ) {
+        options
+            .extra_headers
+            .insert(super::X_CODEX_ROUTING_HINT_HEADER, value);
+    }
+    options.extra_headers.extend(responses_headers);
+    if super::auth_header_telemetry(setup.api_auth.as_ref())?.attached {
+        super::add_responses_installation_id(
+            &mut options.extra_headers,
+            &setup.api_provider,
+            &session.metadata,
+        );
+    }
     Ok((serde_json::to_value(body)?, options))
 }
 
@@ -328,6 +360,8 @@ fn caller_metadata(request: &Map<String, Value>) -> anyhow::Result<HashMap<Strin
                         | "cookies"
                         | "account_id"
                         | "request_country"
+                        | "guardian_credits_requested"
+                        | "parent_response_id"
                         | "installation_id"
                         | "prompt_cache_key"
                         | "session_id"

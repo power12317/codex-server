@@ -1,10 +1,10 @@
 # Official release identity
 
 This branch synchronizes official `openai/codex` main at
-`bb5b9c6240136de8ff4d30215e2341c44559aa04` and retains the service's model-only
+`cc02805fc5bdf6690c3aae14678d5785c55909f8` and retains the service's model-only
 extensions. The engine stamp is selected independently from the latest stable
-release, [`rust-v0.171.0`](https://github.com/openai/codex/releases/tag/rust-v0.171.0),
-commit `ccf9be8cc458bd6b8336fe84d68d8893f2691a5e`. The source includes unreleased
+release, [`rust-v0.177.3`](https://github.com/openai/codex/releases/tag/rust-v0.177.3),
+commit `58a34cdec07973026e933ce8ee6d436df11d22b9`. The source includes unreleased
 main changes and fork extensions; it is not an unmodified stable release binary.
 
 The main branch preserves its existing native CLI identity. The separate native
@@ -13,7 +13,7 @@ runtime branch's managed Desktop compatibility profile is not installed here.
 ## Source placeholders and published identity
 
 Committed Cargo workspace and local package versions remain `0.0.0`.
-`deploy/cpa-runtime/release-version` selects `0.171.0`; `prepare-release.py` stamps
+`deploy/cpa-runtime/release-version` selects `0.177.3`; `prepare-release.py` stamps
 only the build copy before compilation, including implicit workspace packages.
 It preserves binary/package names and third-party dependency versions. The image
 build performs the same preparation. Protocol capabilities never gate on this
@@ -21,8 +21,8 @@ product version or on the source revision.
 
 | Entry point                  | Official output for this release | Service packaging                                                |
 | ---------------------------- | -------------------------------- | ---------------------------------------------------------------- |
-| `codex --version`            | `codex-cli 0.171.0`              | Retained upstream CLI target; not packaged in the service image. |
-| `codex-app-server --version` | `codex-app-server 0.171.0`       | This exact target is built and copied into the service image.    |
+| `codex --version`            | `codex-cli 0.177.3`              | Retained upstream CLI target; not packaged in the service image. |
+| `codex-app-server --version` | `codex-app-server 0.177.3`       | This exact target is built and copied into the service image.    |
 
 The version output includes the original trailing newline. The executable remains
 `/usr/local/bin/codex-app-server`, without a fork suffix. The native telemetry
@@ -32,10 +32,10 @@ invent a supervisor product identity.
 
 A managed worker initializes as the retained `codex-tui` client with the compiled
 official version. The actual HTTP identity check on the same macOS arm64 host
-observes `originator: codex-tui`, `version: 0.171.0` and:
+observes `originator: codex-tui`, `version: 0.177.3` and:
 
 ```text
-codex-tui/0.171.0 (Mac OS 15.3.1; arm64) dumb (codex-tui; 0.171.0)
+codex-tui/0.177.3 (Mac OS 15.3.1; arm64) dumb (codex-tui; 0.177.3)
 ```
 
 Platform and terminal components vary normally with the host. Comparisons must use
