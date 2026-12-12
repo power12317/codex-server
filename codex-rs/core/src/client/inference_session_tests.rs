@@ -162,3 +162,46 @@ async fn caller_prompt_cache_ttl_uses_the_native_prompt_field() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn caller_access_program_selection_is_typed_and_not_inferred() {
+    let config = crate::config::test_config().await;
+    for (program, expected) in [
+        (
+            "standard",
+            codex_protocol::turn_input::CyberAccessProgram::Standard,
+        ),
+        (
+            "daybreak_blue",
+            codex_protocol::turn_input::CyberAccessProgram::DaybreakBlue,
+        ),
+        (
+            "daybreak_red",
+            codex_protocol::turn_input::CyberAccessProgram::DaybreakRed,
+        ),
+    ] {
+        let request = json!({"input":[],"access_programs":{"cyber":program}});
+        let parsed = crate::client::inference::InferenceRequest::parse(
+            &config,
+            request.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(parsed.prompt.cyber_access_program, Some(expected));
+    }
+    for request in [
+        json!({"input":[]}),
+        json!({"input":[],"access_programs":null}),
+    ] {
+        let parsed = crate::client::inference::InferenceRequest::parse(
+            &config,
+            request.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(parsed.prompt.cyber_access_program, None);
+    }
+    let request = json!({"input":[],"access_programs":{"cyber":"unknown"}});
+    assert!(
+        crate::client::inference::InferenceRequest::parse(&config, request.as_object().unwrap())
+            .is_err()
+    );
+}

@@ -268,6 +268,7 @@ fn sample_plugin_used_track_event(thread_id: &str, plugin_id: Option<&str>) -> T
         event_params: CodexPluginUsedMetadata {
             turn_trigger: None,
             plugin: CodexPluginMetadata {
+                install_telemetry: Default::default(),
                 plugin_id: plugin_id.map(str::to_string),
                 remote_plugin_id: None,
                 plugin_name: Some("sample".to_string()),
@@ -732,6 +733,7 @@ fn sample_thread(thread_id: &str) -> Thread {
         section_entered_at: None,
         project_id: None,
         daybreak_enabled: None,
+        daybreak_program_propagation_enrolled: None,
         history_mode: Default::default(),
         model_provider: "openai".to_string(),
         model: None,
@@ -793,6 +795,7 @@ fn sample_thread_resume_response() -> ClientResponsePayload {
         initial_turns_page: None,
         turns_backwards_cursor: None,
         items_backwards_cursor: None,
+        items_revision: None,
     })
 }
 
@@ -819,6 +822,7 @@ fn sample_turn_start_response() -> ClientResponsePayload {
     ClientResponsePayload::TurnStart(TurnStartResponse {
         turn: Turn {
             id: "turn-1".to_string(),
+            client_turn_id: None,
             root_turn_id: None,
             items_view: codex_app_server_protocol::TurnItemsView::Full,
             items: Vec::new(),

@@ -24,7 +24,7 @@ use std::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 pub(crate) use upstream::record as record_request;
 
-const UPSTREAM: &str = "bb5b9c6240136de8ff4d30215e2341c44559aa04";
+const UPSTREAM: &str = "cc02805fc5bdf6690c3aae14678d5785c55909f8";
 
 type BridgeResult<T> = std::result::Result<T, JSONRPCErrorError>;
 pub(crate) struct CpaBridge {

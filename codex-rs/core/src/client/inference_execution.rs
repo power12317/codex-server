@@ -215,7 +215,7 @@ impl InferenceSession {
                     // Do not move the resend to another credential source if it changed.
                     expected_auth_owner = client.websocket_session.auth_owner.clone();
                     peer_size_fallback_used = true;
-                    client.try_switch_fallback_transport(&telemetry, model);
+                    client.try_switch_fallback_transport(&telemetry, &failure);
                     continue;
                 }
                 return Err(failure.into());

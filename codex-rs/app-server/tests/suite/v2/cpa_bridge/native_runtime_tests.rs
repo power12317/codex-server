@@ -566,7 +566,15 @@ async fn cpa_native_images_dto_and_atomic_json_delivery() -> Result<()> {
         assert_eq!(body["stream"], stream);
         assert!(body.get("n").is_none());
         let requests = upstream.received_requests().await.expect("image requests");
-        let headers = &requests.last().expect("latest image request").headers;
+        // Model discovery may finish concurrently with image delivery. Inspect
+        // the image request itself rather than whichever endpoint finished last.
+        let image_path = format!("/v1/images/{operation}");
+        let headers = &requests
+            .iter()
+            .rev()
+            .find(|request| request.url.path() == image_path)
+            .expect("latest image request")
+            .headers;
         let turn_metadata: Value =
             serde_json::from_str(headers["x-codex-turn-metadata"].to_str()?)?;
         assert_eq!(turn_metadata["turn_id"], "caller-image-turn");

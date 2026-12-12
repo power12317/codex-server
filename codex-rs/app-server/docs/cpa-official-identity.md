@@ -1,10 +1,10 @@
 # Official engine identity and managed Desktop compatibility
 
 The native-runtime branch synchronizes official `openai/codex` main at
-`bb5b9c6240136de8ff4d30215e2341c44559aa04` and retains the fork's model-only
+`cc02805fc5bdf6690c3aae14678d5785c55909f8` and retains the fork's model-only
 master/worker extensions. Its release version is selected independently from the
-latest official stable tag, `rust-v0.171.0`, commit
-`ccf9be8cc458bd6b8336fe84d68d8893f2691a5e`. The fork source includes unreleased
+latest official stable tag, `rust-v0.177.3`, commit
+`58a34cdec07973026e933ce8ee6d436df11d22b9`. The fork source includes unreleased
 main changes and fork extensions; it is not represented as byte-identical to the
 stable release source.
 
@@ -13,10 +13,10 @@ stable release source.
 | Surface | Value | Source |
 | --- | --- | --- |
 | Committed workspace and local lock packages | `0.0.0` | Development placeholders remain committed. |
-| Build-copy engine version | `0.171.0` | `deploy/cpa-runtime/release-version`, applied by `prepare-release.py`. |
+| Build-copy engine version | `0.177.3` | `deploy/cpa-runtime/release-version`, applied by `prepare-release.py`. |
 | Cargo package and binary target | `codex-app-server` | The retained official app-server target. |
 | Installed executable | `/usr/local/bin/codex-app-server` | The service image copies that target. |
-| Version output | `codex-app-server 0.171.0\n` | Actual stamped Cargo build metadata. |
+| Version output | `codex-app-server 0.177.3\n` | Actual stamped Cargo build metadata. |
 
 Do not rename the app-server target to `codex`, add a fork suffix, or substitute a
 Desktop application version for its engine version. The official `codex-cli`
@@ -38,9 +38,17 @@ Missing, `mac`, and legacy values select the fixed Mac x64 profile. Neither the
 client's headers nor the physical server's ARM architecture selects the profile.
 
 Desktop host versions are pinned per platform, independently from the engine:
-`deploy/cpa-runtime/desktop-version` is the Mac x64 host **26.1111.71704**;
+`deploy/cpa-runtime/desktop-version` is the Mac x64 host **26.1204.51411**;
 `deploy/cpa-runtime/desktop-windows-version` is the Windows host **26.1117.31558**.
-The macOS and Windows pins were updated to `26.1111.71704` and `26.1117.31558`
+The 2026-12-12 local application audit reads macOS `CFBundleShortVersionString`
+`26.1204.51411` (build `36969`) from `/Applications/ChatGPT.app/Contents/Info.plist`.
+The official x64 appcast independently lists this exact host release. The Mac
+host pin follows that installed tool; the fixed Mac x64 compatibility profile
+is retained. No local Windows host was observed, so its owner-selected pin is
+retained. Public appcast/Store latest `26.1209.22210` is separate release metadata,
+not evidence of a locally installed host.
+
+Previously, the macOS and Windows pins were updated to `26.1111.71704` and `26.1117.31558`
 on 2026-11-20 at the repository owner's request. Production code and test
 expectations independently read the corresponding version files; the engine
 version and fixed platform profiles are unchanged.
@@ -59,8 +67,8 @@ the previous platform pins, and is historical evidence rather than the current p
 The managed compatibility profiles use these exact UA shapes:
 
 ```text
-Codex Desktop/0.171.0 (Windows 10.0.19044; x86_64) dumb (Codex Desktop; 26.1117.31558)
-Codex Desktop/0.171.0 (Mac OS 15.3.1; x86_64) dumb (Codex Desktop; 26.1111.71704)
+Codex Desktop/0.177.3 (Windows 10.0.19044; x86_64) dumb (Codex Desktop; 26.1117.31558)
+Codex Desktop/0.177.3 (Mac OS 15.3.1; x86_64) dumb (Codex Desktop; 26.1204.51411)
 ```
 
 The engine segment comes from the actual stamped `CARGO_PKG_VERSION`; source
@@ -133,7 +141,7 @@ compatibility scheme.
 
 ## Official reference artifacts and checks
 
-The current `rust-v0.171.0` app-server arm64 macOS archive was checked against
+The current `rust-v0.177.3` app-server arm64 macOS archive was checked against
 the release API SHA256: `75690f1cc2ebd2ba71923dd52a69c3bf8bdbe6e0bc6c4861bb949cf977378b46`.
 The 0.167.2 archives below are retained as historical provenance, not evidence
 for the current release.

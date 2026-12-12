@@ -1,5 +1,7 @@
 //! CPA's flat credential file is the only token store for a managed worker.
 use super::*;
+use crate::auth::storage::AuthStorageBackend;
+use crate::auth::storage::CommittedStorage;
 use serde_json::Value;
 use serde_json::json;
 use std::fs::File;
@@ -59,58 +61,7 @@ pub struct CpaCredentialFile {
 }
 
 impl CpaCredentialFile {
-    pub fn read(&self) -> io::Result<Value> {
-        serde_json::from_slice(&std::fs::read(&self.path)?).map_err(io::Error::other)
-    }
-
-    pub fn is_enabled(&self) -> bool {
-        self.read().is_ok_and(|value| enabled(&value))
-    }
-
-    pub fn save_tokens(&self, tokens: TokenData) -> io::Result<()> {
-        self.save(&auth_json(tokens, Some(Utc::now())))
-    }
-
-    pub(super) async fn auth(&self, route: &AuthRouteConfig) -> io::Result<Option<CodexAuth>> {
-        let Some(auth_dot_json) = self.load()? else {
-            return Ok(None);
-        };
-        let client = create_default_auth_client(&refresh_token_endpoint(None), route)?;
-        Ok(Some(CodexAuth::Chatgpt(ChatgptAuth {
-            state: ChatgptAuthState {
-                auth_dot_json: Arc::new(Mutex::new(Some(auth_dot_json))),
-                client,
-            },
-            storage: Arc::new(self.clone()),
-        })))
-    }
-}
-
-impl AuthStorageBackend for CpaCredentialFile {
-    fn load(&self) -> io::Result<Option<AuthDotJson>> {
-        let value = self.read()?;
-        if !enabled(&value)
-            || value["access_token"]
-                .as_str()
-                .unwrap_or_default()
-                .is_empty()
-        {
-            return Ok(None);
-        }
-        let tokens = serde_json::from_value(json!({
-            "id_token": value["id_token"], "access_token": value["access_token"],
-            "refresh_token": value["refresh_token"], "account_id": value["account_id"]
-        }))?;
-        let last_refresh = value["last_refresh"]
-            .as_str()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|d| d.with_timezone(&Utc));
-        Ok(Some(auth_json(tokens, last_refresh)))
-    }
-
-    fn save(&self, auth: &AuthDotJson) -> io::Result<()> {
-        let path = canonical_credential_path(&self.path)?;
-        let _lock = CredentialLock::acquire(&path)?;
+    fn write_tokens_locked(path: &std::path::Path, auth: &AuthDotJson) -> io::Result<()> {
         let mut value: Value =
             serde_json::from_slice(&std::fs::read(&path)?).map_err(io::Error::other)?;
         if !enabled(&value) {
@@ -149,8 +100,82 @@ impl AuthStorageBackend for CpaCredentialFile {
         }
         result
     }
+    pub fn read(&self) -> io::Result<Value> {
+        serde_json::from_slice(&std::fs::read(&self.path)?).map_err(io::Error::other)
+    }
 
-    fn delete(&self) -> io::Result<bool> {
+    pub fn is_enabled(&self) -> bool {
+        self.read().is_ok_and(|value| enabled(&value))
+    }
+
+    pub fn save_tokens(&self, tokens: TokenData) -> io::Result<()> {
+        self.save(&auth_json(tokens, Some(Utc::now())))
+    }
+
+    pub(super) async fn auth(&self, route: &AuthRouteConfig) -> io::Result<Option<CodexAuth>> {
+        let Some(auth_dot_json) = self.load()? else {
+            return Ok(None);
+        };
+        let client = create_default_auth_client(&refresh_token_endpoint(None), route)?;
+        Ok(Some(CodexAuth::Chatgpt(ChatgptAuth {
+            state: ChatgptAuthState {
+                auth_dot_json: Arc::new(Mutex::new(Some(auth_dot_json))),
+                client,
+            },
+            storage: CommittedStorage::managed(Arc::new(self.clone())),
+        })))
+    }
+}
+
+impl AuthStorageBackend for CpaCredentialFile {
+    fn load(&self) -> io::Result<Option<AuthDotJson>> {
+        let value = self.read()?;
+        if !enabled(&value)
+            || value["access_token"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty()
+        {
+            return Ok(None);
+        }
+        let tokens = serde_json::from_value(json!({
+            "id_token": value["id_token"], "access_token": value["access_token"],
+            "refresh_token": value["refresh_token"], "account_id": value["account_id"]
+        }))?;
+        let last_refresh = value["last_refresh"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&Utc));
+        Ok(Some(auth_json(tokens, last_refresh)))
+    }
+
+    fn save(&self, auth: &AuthDotJson) -> io::Result<()> {
+        let path = canonical_credential_path(&self.path)?;
+        let _lock = CredentialLock::acquire(&path)?;
+        Self::write_tokens_locked(&path, auth)
+    }
+
+    fn compare_and_save(
+        &self,
+        expected: &AuthDotJson,
+        auth: &AuthDotJson,
+        _preserve_sessions: bool,
+    ) -> io::Result<()> {
+        let path = canonical_credential_path(&self.path)?;
+        let _lock = CredentialLock::acquire(&path)?;
+        let canonical = Self {
+            path: path.clone(),
+            credential_id: self.credential_id.clone(),
+        };
+        if canonical.load()?.as_ref() != Some(expected) {
+            return Err(io::Error::other(
+                "CPA credentials changed before refresh commit",
+            ));
+        }
+        Self::write_tokens_locked(&path, auth)
+    }
+
+    fn delete_for_logout(&self, _grants: Option<&mut Vec<AuthDotJson>>) -> io::Result<bool> {
         Err(io::Error::other("CPA manages credential removal"))
     }
 }

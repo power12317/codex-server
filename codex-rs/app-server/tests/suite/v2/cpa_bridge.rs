@@ -696,3 +696,42 @@ async fn cpa_nested_unicode_ids_have_independent_persistent_runtimes() -> Result
 
 #[path = "cpa_bridge/worker_runtime_auth_tests.rs"]
 mod worker_runtime_auth_tests;
+
+#[tokio::test]
+async fn cpa_upstream_sync_preserves_worker_auth_and_explicit_program_selection() -> Result<()> {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST")).and(path("/v1/responses"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"sync-response\",\"output\":[]}}\n\n", "text/event-stream"))
+        .expect(2).mount(&upstream).await;
+    let home = TempDir::new()?;
+    let _runtime = server(&upstream, &home).await?;
+    let mut ws = connect(&home).await?;
+    for program in [Value::Null, json!({"cyber":"standard"})] {
+        send(&mut ws, start(json!({"model":"mock-model","input":[],
+            "reasoning":{"effort":"persistent"},"access_programs":program,
+            "request_country":"ZZ","installation_id":"client-installation",
+            "headers":{"authorization":"client-key","chatgpt-account-id":"client-account","x-codex-installation-id":"client-installation"},
+            "client_metadata":{"installation_id":"client-installation"}}))).await?;
+        receive(&mut ws, "method", json!("cpa/inference/completed")).await?;
+        let actual = upstream
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|request| request.url.path() == "/v1/responses")
+            .last()
+            .unwrap();
+        let body: Value = actual.body_json()?;
+        assert_eq!(actual.headers["authorization"], "Bearer fake-cpa-access");
+        assert_eq!(actual.headers["chatgpt-account-id"], "account");
+        assert_eq!(actual.headers["x-codex-exclude"], "tools,usage.attribution");
+        // Official installation headers are restricted to authenticated trusted TLS origins.
+        assert!(!actual.headers.contains_key("x-codex-installation-id"));
+        assert!(body.get("request_country").is_none());
+        assert_eq!(body["reasoning"]["effort"], "disabled");
+        assert_eq!(body["access_programs"], program);
+        assert!(!body.to_string().contains("client-installation"));
+    }
+    Ok(())
+}

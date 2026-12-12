@@ -389,7 +389,11 @@ async fn native_model_verbosity_changes_preserve_session_fallback() {
         .clone()
         .with_model_verbosity(Some(codex_protocol::config_types::Verbosity::Low));
     assert!(original.responses_websocket_enabled());
-    assert!(scoped.force_http_fallback(&turn.session_telemetry, turn.model_info()));
+    assert!(
+        scoped
+            .new_session()
+            .try_switch_fallback_transport(&turn.session_telemetry, &CodexErr::Timeout)
+    );
     assert!(!original.responses_websocket_enabled());
     let changed =
         original.with_model_verbosity(Some(codex_protocol::config_types::Verbosity::High));

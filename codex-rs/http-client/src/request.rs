@@ -80,7 +80,15 @@ impl EncodedJsonBody {
         }
     }
 
+    /// Suppress body diagnostics without changing the wire bytes or redirect policy.
+    pub fn omit_from_logs(&mut self) {
+        self.suppress_body_logging = true;
+    }
+
     pub(crate) fn trace_bytes(&self) -> &[u8] {
+        if self.suppress_body_logging {
+            return b"<redacted>";
+        }
         self.trace_bytes.as_ref().unwrap_or(&self.bytes)
     }
 }
@@ -154,11 +162,6 @@ impl Request {
 
     pub fn with_json<T: Serialize>(mut self, body: &T) -> Self {
         self.body = serde_json::to_value(body).ok().map(RequestBody::Json);
-        self
-    }
-
-    pub fn with_raw_body(mut self, body: impl Into<Bytes>) -> Self {
-        self.body = Some(RequestBody::Raw(body.into()));
         self
     }
 

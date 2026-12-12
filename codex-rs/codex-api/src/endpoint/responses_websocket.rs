@@ -11,6 +11,7 @@ use crate::endpoint::responses_websocket_probe::ResponsesWebsocketClose;
 use crate::endpoint::responses_websocket_probe::ResponsesWebsocketProbe;
 use crate::endpoint::responses_websocket_probe::ResponsesWebsocketProbeError;
 use crate::endpoint::responses_websocket_probe::ResponsesWebsocketProbeFailureStage;
+use crate::engine_timing::ResponseEngineTimingTracker;
 use crate::error::ApiError;
 use crate::provider::Provider;
 use crate::rate_limits::parse_rate_limit_event;
@@ -21,6 +22,7 @@ use crate::sse::process_responses_event;
 use crate::telemetry::WebsocketTelemetry;
 use bytes::Bytes;
 use codex_client::TransportError;
+use codex_http_client::CodexHeaderMap;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::RetryAfter;
 use codex_http_client::observation::TransportObserver;
@@ -74,6 +76,7 @@ use url::Url;
 struct WsStream {
     max_message_bytes: Option<usize>,
     routing_affinity: Option<codex_http_client::ChatGptRoutingAffinity>,
+    handshake_models_etag: Option<String>,
     tx_command: mpsc::Sender<WsCommand>,
     rx_message: mpsc::UnboundedReceiver<WsIncoming>,
     pump_task: tokio::task::JoinHandle<()>,
@@ -361,10 +364,12 @@ impl WsStream {
         inner: WebSocketConnection,
         max_message_bytes: Option<usize>,
         oai_lb_node: Option<String>,
+        handshake_models_etag: Option<String>,
     ) -> Self {
         let routing_affinity = inner.routing_affinity().cloned();
         let mut stream = Self::with_socket(inner, max_message_bytes, routing_affinity);
         stream.oai_lb_node = oai_lb_node;
+        stream.handshake_models_etag = handshake_models_etag;
         stream
     }
 
@@ -385,6 +390,7 @@ impl WsStream {
         Self {
             max_message_bytes,
             routing_affinity,
+            handshake_models_etag: None,
             tx_command,
             rx_message,
             pump_task,
@@ -508,6 +514,7 @@ pub struct ResponsesWebsocketConnection {
     idle_timeout: Duration,
     server_reasoning_included: bool,
     server_model: Option<String>,
+    uses_url_host: bool,
     telemetry: Option<Arc<dyn WebsocketTelemetry>>,
 }
 
@@ -530,6 +537,7 @@ impl ResponsesWebsocketConnection {
         idle_timeout: Duration,
         server_reasoning_included: bool,
         server_model: Option<String>,
+        uses_url_host: bool,
         telemetry: Option<Arc<dyn WebsocketTelemetry>>,
     ) -> Self {
         let routing_affinity = stream.routing_affinity.take();
@@ -539,9 +547,15 @@ impl ResponsesWebsocketConnection {
             idle_timeout,
             server_reasoning_included,
             server_model,
+            uses_url_host,
             telemetry,
             routing_affinity,
         }
+    }
+
+    /// Whether the upgrade used the URL-derived Host without an explicit override.
+    pub fn uses_url_host(&self) -> bool {
+        self.uses_url_host
     }
 
     pub async fn is_closed(&self) -> bool {
@@ -585,6 +599,7 @@ impl ResponsesWebsocketConnection {
         let server_reasoning_included = self.server_reasoning_included;
         let server_model = self.server_model.clone();
         let telemetry = self.telemetry.clone();
+        let request_text = serialize_websocket_request(&request)?;
         let ResponsesWsRequest::ResponseCreate(ws_request) = &request;
         let client_metadata = ws_request.client_metadata.as_ref();
         let timing_log_context = ResponsesWebsocketTimingLogContext {
@@ -610,11 +625,12 @@ impl ResponsesWebsocketConnection {
             warmup: ws_request.generate == Some(false),
             connection_reused,
         };
-        let request_text = Utf8Bytes::from(serialize_websocket_request(&request)?);
+        let request_text = Utf8Bytes::from(request_text);
         on_encoded(request_text.as_ref());
         let enriched = with_tool_results(request_text.as_str(), &ws_request.tool_results);
+        let private = enriched.is_some();
         let request_text = WsRequestText {
-            private: enriched.is_some()
+            private: private
                 || codex_http_client::observation::transport_observer()
                     .is_some_and(|observer| observer.suppress_request_body()),
             text: enriched.map(Utf8Bytes::from).unwrap_or(request_text),
@@ -676,6 +692,14 @@ impl ResponsesWebsocketConnection {
                         .await;
                     return;
                 };
+                // Warmup drains events without updating the catalog. Preserve the handshake
+                // ETag until the first generation, and never replay it on a reused connection:
+                // later response metadata may advertise a newer catalog.
+                if !timing_log_context.warmup
+                    && let Some(etag) = ws_stream.handshake_models_etag.take()
+                {
+                    let _ = tx_event.send(Ok(ResponseEvent::ModelsEtag(etag))).await;
+                }
                 let mut completion = None;
                 let result = {
                     let response = run_websocket_response_stream(
@@ -827,17 +851,9 @@ impl ResponsesWebsocketClient {
         )
         .await?;
         let status = response.status();
-        let mut headers = HeaderMap::new();
-        for name in [
-            "x-request-id",
-            "x-oai-request-id",
-            "cf-ray",
-            "x-ms-request-id",
-        ] {
-            for value in response.headers().get_all(name) {
-                headers.append(name, value.clone());
-            }
-        }
+        let headers = CodexHeaderMap::from_http(response.headers())
+            .copy_request_id_headers()
+            .into_http();
         let immediate_close = tokio::time::timeout(immediate_close_timeout, stream.next())
             .await
             .ok()
@@ -958,6 +974,11 @@ async fn connect_websocket(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<usize>().ok());
     let reasoning_included = response.headers().contains_key(X_REASONING_INCLUDED_HEADER);
+    let models_etag = response
+        .headers()
+        .get(X_MODELS_ETAG_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(ToString::to_string);
     let server_model = response
         .headers()
         .get(OPENAI_MODEL_HEADER)
@@ -976,6 +997,7 @@ async fn connect_websocket(
             stream,
             max_message_bytes,
             observer.and_then(|observer| observer.websocket_connection_node()),
+            models_etag,
         ),
         response,
         reasoning_included,
@@ -1194,6 +1216,7 @@ async fn run_websocket_response_stream(
     let mut interrupt_request = interrupt.clone().fuse();
     let mut interruption = None;
     let mut response_id = None;
+    let mut engine_timing_tracker = ResponseEngineTimingTracker::default();
     let mut received_text = false;
     let mut awaiting_interrupt_ack = false;
     loop {
@@ -1347,15 +1370,28 @@ async fn run_websocket_response_stream(
                     }
                     continue;
                 }
+                if let Some(timing) = event.engine_timing() {
+                    engine_timing_tracker.record_timing(timing);
+                }
                 let model = event.response_model();
                 // Preserve terminal usage before any accompanying notification can block.
                 let observed_kind = event.kind().to_owned();
                 let processed = process_responses_event(event);
                 crate::observation::observe_processed_event(&observed_kind, &text, &processed);
                 let event = match processed {
-                    Ok(Some(event @ ResponseEvent::Completed { .. })) => {
-                        *completion = Some(event);
-                        Ok(None)
+                    Ok(Some(mut event)) => {
+                        if let ResponseEvent::Completed {
+                            response_id,
+                            engine_timing,
+                            ..
+                        } = &mut event
+                        {
+                            *engine_timing = engine_timing_tracker.take_for_response(response_id);
+                            *completion = Some(event);
+                            Ok(None)
+                        } else {
+                            Ok(Some(event))
+                        }
                     }
                     event => event,
                 };
@@ -1374,6 +1410,7 @@ async fn run_websocket_response_stream(
                     Ok(Some(event)) => {
                         if let ResponseEvent::Created { response_id: id } = &event {
                             response_id.clone_from(id);
+                            engine_timing_tracker.record_response();
                         }
                         let _ = tx_event.send(Ok(event)).await;
                     }
@@ -1533,6 +1570,7 @@ mod tests {
     use crate::common::ResponseCreateWsRequest;
     use crate::common::ResponsesApiRequest;
     use codex_protocol::ResponseItemId;
+    use codex_protocol::error::CodexErrorSubreason;
     use codex_protocol::models::ContentItem;
     use codex_protocol::models::ResponseItem;
     use http::HeaderValue;
@@ -1766,27 +1804,43 @@ mod tests {
 
     #[test]
     fn parse_wrapped_websocket_error_event_with_status_maps_invalid_request() {
-        let payload = json!({
-            "type": "error",
-            "status": 400,
-            "error": {
-                "type": "invalid_request_error",
-                "message": "Model does not support image inputs"
-            }
-        })
-        .to_string();
-
-        let wrapped_error = parse_wrapped_websocket_error_event(&payload)
-            .expect("expected websocket error payload to be parsed");
-        let api_error = map_wrapped_websocket_error_event(wrapped_error, payload)
-            .expect("expected websocket error payload to map to ApiError");
-        let ApiError::Transport(TransportError::Http { status, body, .. }) = api_error else {
-            panic!("expected ApiError::Transport(Http)");
-        };
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        let body = body.expect("expected body");
-        assert!(body.contains("invalid_request_error"));
-        assert!(body.contains("Model does not support image inputs"));
+        for (error_body, subreason) in [
+            (
+                json!({
+                    "type": "invalid_request_error",
+                    "message": "Model does not support image inputs",
+                }),
+                None,
+            ),
+            (
+                json!({
+                    "type": "invalid_request_error",
+                    "code": "unsupported_value",
+                    "param": "reasoning.effort",
+                    "message": "Unsupported value for reasoning.effort",
+                }),
+                Some(CodexErrorSubreason::UnsupportedValue),
+            ),
+        ] {
+            let payload = json!({"type": "error", "status": 400, "error": error_body}).to_string();
+            let wrapped_error = parse_wrapped_websocket_error_event(&payload)
+                .expect("expected websocket error payload to be parsed");
+            let api_error = map_wrapped_websocket_error_event(wrapped_error, payload.clone())
+                .expect("expected websocket error payload to map to ApiError");
+            assert!(matches!(
+                api_error,
+                ApiError::Transport(TransportError::Http {
+                    status: StatusCode::BAD_REQUEST,
+                    ..
+                })
+            ));
+            let error = crate::api_bridge::map_api_error(api_error);
+            assert_eq!(error.subreason(), subreason);
+            assert_eq!(
+                serde_json::to_value(error.to_error_event(/*message_prefix*/ None)).unwrap(),
+                json!({"message": payload, "codex_error_info": "other"}),
+            );
+        }
     }
 
     #[test]

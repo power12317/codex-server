@@ -153,6 +153,12 @@ impl InferenceRequest {
                 text: optional(Some(request), "instructions")?.unwrap_or_default(),
                 ..Default::default()
             },
+            // A capability selection is caller-owned; entitlement is resolved later
+            // using this worker's native authentication, never client identity.
+            cyber_access_program: object(request, "access_programs")?
+                .map(|programs| optional(Some(programs), "cyber"))
+                .transpose()?
+                .flatten(),
             prompt_cache_ttl: parse_cache_ttl(request)?,
             ..Default::default()
         };

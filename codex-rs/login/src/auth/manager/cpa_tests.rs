@@ -252,6 +252,14 @@ async fn cpa_cached_reload_uses_assigned_file_and_enforces_auth_mode() -> anyhow
         manager.auth_cached().unwrap().get_token()?,
         cpa_reload_token("before")
     );
+    assert_eq!(
+        manager
+            .read_persisted_account_tokens()
+            .await?
+            .unwrap()
+            .access_token,
+        cpa_reload_token("before")
+    );
     manager
         .set_external_auth(Arc::new(OtherCpaReloadSource))
         .await?;
@@ -301,7 +309,30 @@ async fn cpa_cached_reload_reports_read_failure_without_replacing_owner() -> any
     assert_eq!(*manager.auth_change_state_receiver().borrow(), before);
     // Public reads still reject the invalid CPA file; the retained owner cannot send headers.
     assert!(manager.auth_cached().is_none());
-    assert!(manager.reload().await);
-    assert!(manager.inner.read().unwrap().auth.is_none());
+    // Upstream retains the last owner on storage failure. The public CPA read
+    // above still fails closed and must never expose that cached credential.
+    assert!(!manager.reload().await);
+    assert!(manager.inner.read().unwrap().auth.is_some());
+    assert_eq!(*manager.auth_change_state_receiver().borrow(), before);
     Ok(())
+}
+
+#[test]
+fn cpa_refresh_rejects_a_changed_credential_grant() {
+    let home = tempfile::TempDir::new().unwrap();
+    let path = home.path().join("worker.json");
+    let file = CpaCredentialFile {
+        path: path.clone(),
+        credential_id: "worker.json".into(),
+    };
+    let document = serde_json::json!({"type":"codex","codex_cli":{"enabled":true},
+        "access_token":"initial-access","refresh_token":"initial-refresh","id_token":"e30.e30.signature","account_id":"worker-account"});
+    std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+    let original = file.load().unwrap().unwrap();
+    let mut changed = document;
+    changed["refresh_token"] = serde_json::json!("externally-rotated");
+    std::fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(file.compare_and_save(&original, &original, false).is_err());
+    assert_eq!(file.read().unwrap()["refresh_token"], "externally-rotated");
+    assert!(file.delete_for_logout(None).is_err());
 }

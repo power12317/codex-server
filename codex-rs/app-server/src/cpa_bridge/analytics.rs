@@ -1099,6 +1099,7 @@ mod projection {
             .unwrap_or(config.cwd.as_path());
         let duration = completed_ms.saturating_sub(state.started_ms);
         let turn = Turn {
+            client_turn_id: None,
             id: turn_id.to_owned(),
             root_turn_id: metadata["root_turn_id"].as_str().map(str::to_owned),
             items: Vec::new(),
