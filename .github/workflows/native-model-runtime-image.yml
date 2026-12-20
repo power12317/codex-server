@@ -3,6 +3,7 @@ name: Publish experimental native model runtime image
 on:
   push:
     branches: [codex/native-model-runtime]
+    paths-ignore: ['.github/**']
   workflow_dispatch:
 
 permissions:

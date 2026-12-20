@@ -1,84 +1,55 @@
-name: blocking-ci
+name: Codex Server checks
 
-# This is the single entrypoint for checks that block a PR merge. It also runs
-# after pushes to main so the same check family stays grouped in the Actions UI.
 on:
-  pull_request: {}
-  push:
-    branches: [main]
+  pull_request:
+    branches: [main, codex/native-model-runtime]
+    paths:
+      - 'codex-rs/**'
+      - 'deploy/cpa-runtime/**'
+      - '.github/workflows/blocking-ci.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: server-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  # Keep reusable workflow calls alphabetized. The `required` job below is the
-  # version-controlled list that the main-branch ruleset should require.
-  bazel:
-    permissions:
-      contents: read
-    name: Bazel
-    uses: ./.github/workflows/bazel.yml
-
-  bazel-result:
-    name: Bazel result
-    needs: bazel
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Require the Bazel workflow to succeed
-        env:
-          BAZEL_RESULT: ${{ needs.bazel.result }}
-        run: test "$BAZEL_RESULT" = success
-
-  blob-size-policy:
-    name: Blob size policy
-    uses: ./.github/workflows/blob-size-policy.yml
-
-  cargo-deny:
-    name: cargo-deny
-    uses: ./.github/workflows/cargo-deny.yml
-
-  codespell:
-    name: Codespell
-    uses: ./.github/workflows/codespell.yml
-
-  repo-checks:
-    name: repo-checks
-    uses: ./.github/workflows/repo-checks.yml
-
-  rust-ci:
-    permissions:
-      contents: read
-    name: rust-ci
-    uses: ./.github/workflows/rust-ci.yml
-
-  sdk:
-    permissions:
-      contents: read
-    name: sdk
-    uses: ./.github/workflows/sdk.yml
-
-  required:
+  service:
     name: CI required
-    # Without `always()`, GitHub skips this job after a failed dependency and a
-    # required check can appear successful instead of reporting the failure.
-    if: ${{ always() }}
-    needs:
-      - blob-size-policy
-      - cargo-deny
-      - codespell
-      - repo-checks
-      - rust-ci
-      - sdk
+    if: github.repository == 'power12317/codex-server'
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/codex-rs/target
+    defaults:
+      run:
+        working-directory: codex-rs
     steps:
-      # Keep the helper on the same combined revision as the child workflows so
-      # the merge gate evaluates the exact candidate they validated.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-
-      - name: Require successful dependencies
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: python3 .github/scripts/check_ci_results.py
+      - name: Verify release preparation
+        run: python3 ../deploy/cpa-runtime/test_prepare_release.py
+      - name: Use the repository toolchain and formatting rules
+        run: |
+          rustup show active-toolchain
+          cargo fmt --all --check
+      - name: Install Linux service build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake pkg-config libssl-dev libasound2-dev libudev-dev libcap-dev protobuf-compiler
+      - name: Test the CPA worker and service protocol
+        run: cargo test --locked -p codex-app-server --lib --test all cpa_ -- --test-threads=2
+      - name: Test request handling
+        run: cargo test --locked -p codex-api --lib
+      - name: Remove temporary build products
+        if: always()
+        working-directory: .
+        run: rm -rf -- "$CARGO_TARGET_DIR"

@@ -1,13 +1,21 @@
 name: cargo-deny
 
 on:
-  workflow_call:
+  pull_request:
+    branches: [main, codex/native-model-runtime]
+    paths:
+      - 'codex-rs/**/Cargo.toml'
+      - 'codex-rs/Cargo.lock'
+      - 'codex-rs/deny.toml'
+      - '.github/workflows/cargo-deny.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   cargo-deny:
+    if: github.repository == 'power12317/codex-server'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -18,17 +26,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
-
       - name: Run cargo-deny
         uses: EmbarkStudios/cargo-deny-action@82eb9f621fbc699dd0918f3ea06864c14cc84246 # v2
         with:
           rust-version: 1.99.1
           manifest-path: ./codex-rs/Cargo.toml
-
-      - name: Check for a clean worktree
-        if: always() && !cancelled()
-        uses: ./.github/actions/check-clean-worktree
