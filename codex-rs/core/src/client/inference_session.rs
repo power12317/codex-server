@@ -252,6 +252,6 @@ impl InferenceSession {
     }
 
     pub fn turn_state(&self) -> Option<&str> {
-        self.session.turn_state.get().map(String::as_str)
+        self.session.turn_state.token.get().map(String::as_str)
     }
 }

@@ -13,6 +13,20 @@ pub(super) fn parse(items: &[Value]) -> anyhow::Result<Vec<ResponseItem>> {
     let mut pending: Vec<(String, String, Option<String>, bool)> = Vec::new();
     for (index, history) in normalized.iter_mut().enumerate() {
         let path = format!("input[{index}]");
+        // Hosted read receipts in replayed history are descriptive only. Never
+        // turn a caller-supplied receipt into an invocation or frame evidence.
+        if history["type"] == "video_read_call" && history["execution"] == "server" {
+            let receipt = json!({
+                "call_id": history["call_id"],
+                "status": history["status"],
+                "start_seconds": history["start_seconds"],
+                "end_seconds": history["end_seconds"],
+                "frames": history["frames"],
+            });
+            *history = json!({"type":"message","role":"assistant","content":[
+                {"type":"output_text","text":format!("[Previous server video read: {receipt}]")}
+            ]});
+        }
         let fields = history
             .as_object_mut()
             .with_context(|| format!("{path} must be an object"))?;

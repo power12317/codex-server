@@ -16,7 +16,7 @@ class RunBazelCiTest(unittest.TestCase):
             credentials = Path(temp_dir) / "job credentials.json"
             credentials.touch()
             for event, ref, authenticated, mode in (
-                ("push", "refs/heads/main", True, "write"),
+                ("push", "refs/heads/main", True, "read"),
                 ("workflow_dispatch", "refs/heads/main", True, "read"),
                 ("push", "refs/tags/rust-v1.0.0", True, "read"),
                 ("pull_request", "refs/pull/1/merge", False, "local"),
@@ -80,6 +80,7 @@ class RunBazelCiTest(unittest.TestCase):
                     ]
                     if not supplied:
                         expected.append("--remote_max_connections=20")
+                    expected.append("--remote_upload_local_results=false")
                     self.assertEqual(configured, expected)
 
     def test_bazel_command_uses_configured_binary_locally(self) -> None:

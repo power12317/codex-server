@@ -3,11 +3,13 @@ services:
   codex-server:
     image: ghcr.io/power12317/codex-server:latest
     network_mode: host
+    environment:
+      TZ: Asia/Singapore
     volumes:
       - ./auths:/cpa-auth
       - ./codex-data:/var/lib/codex
       - type: bind
-        source: /etc/localtime
+        source: /usr/share/zoneinfo/Asia/Singapore
         target: /etc/localtime
         read_only: true
         bind:

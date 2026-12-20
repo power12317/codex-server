@@ -33,11 +33,13 @@ services:
   codex-server:
     image: ghcr.io/power12317/codex-server:latest
     network_mode: host
+    environment:
+      TZ: Asia/Singapore
     volumes:
       - ./auths:/cpa-auth
       - ./codex-data:/var/lib/codex
       - type: bind
-        source: /etc/localtime
+        source: /usr/share/zoneinfo/Asia/Singapore
         target: /etc/localtime
         read_only: true
         bind:
@@ -71,11 +73,13 @@ services:
     image: ghcr.io/power12317/codex-server:latest
     network_mode: service:cli-proxy-api
     user: "0:0"
+    environment:
+      TZ: Asia/Singapore
     volumes:
       - ./auths:/cpa-auth
       - ./codex-data:/var/lib/codex
       - type: bind
-        source: /etc/localtime
+        source: /usr/share/zoneinfo/Asia/Singapore
         target: /etc/localtime
         read_only: true
         bind:
@@ -189,27 +193,53 @@ guard and image labels point to `power12317/codex-server`. Runtime executable,
 credential filenames and state locations are unchanged. Model-only extensions
 are described through factual capabilities.
 
+## Hosted video reads
+
+Check `videoRead` in `cpa/capabilities/read` before sending a video. The
+capability describes this worker implementation. The selected ChatGPT OAuth
+credential must have access to file upload and the Apps video connector.
+
+For a streaming `cpa/inference/start` with `operation: "responses"`, put
+`video: {fileId, dataBase64}` beside `request`. Use standard base64 for one MP4
+of at most 32 MiB. The original user content contains one
+`{type: "input_video_reference", execution: "server", file_id: fileId}`.
+Declare `{type: "video_read", execution: "server"}` in `request.tools`. Send
+full input and history. Video uses HTTP and cannot resume a WebSocket delta.
+Keep private upload data out of logs and never retry a failed video exchange.
+
+The selected worker uploads once and forces a first read before delivering an
+answer. The Apps connector can return up to 12 frames per read, over at most
+four reads. The combined frame data URLs are limited to 16 MiB. The worker
+submits frames as user image input and returns completed `video_read_call`
+items, followed by model output, in one Responses stream. The terminal usage
+includes the internal rounds. A missing frame, failed model round or missing
+completion ends the exchange with an error.
+
+Only the explicit server reader is executed here. Ordinary functions and other
+client tools remain caller-owned. Client execution uses the normal inference
+path without the private video envelope.
+
 ## Runtime release identity
 
 The current source synchronizes official `openai/codex` main at
-`cc02805fc5bdf6690c3aae14678d5785c55909f8`. The engine stamp comes independently
-from the latest official stable release, `rust-v0.177.3` at
-`58a34cdec07973026e933ce8ee6d436df11d22b9`. Existing fork changes and previously
+`a4b1d1879f9bb9f082e6930a55fdacea9a747cca`. The engine stamp comes independently
+from the latest official stable release, `rust-v0.179.0` at
+`def35dcf1e9d26e96d542cbe87d9db15d088cb6b`. Existing fork changes and previously
 integrated upstream commits remain in the merge history. The source includes
 unreleased main changes and fork extensions; it is not the stable release archive.
 
 `release-version` selects the official client version used for the executable,
 version header and User-Agent. Committed workspace and local Cargo.lock package
 versions remain the source placeholder `0.0.0`. Docker runs `prepare-release.py`
-in its build copy to stamp the exact official release `0.177.3`, including implicit
+in its build copy to stamp the exact official release `0.179.0`, including implicit
 workspace members, before compilation. The script also accepts already prepared
 stable manifests; it does not resolve or upgrade third-party dependencies. `cpa/capabilities/read` reports the compiled runtime version and selected
 upstream source commit as informational metadata. Client identity names remain
 unchanged; capabilities describe supported extension behavior.
 
 The official release contains two distinct targets: the `codex-cli` package
-builds `codex` (`codex-cli 0.177.3`), while the `codex-app-server` package builds
-`codex-app-server` (`codex-app-server 0.177.3`). The image uses the latter official
+builds `codex` (`codex-cli 0.179.0`), while the `codex-app-server` package builds
+`codex-app-server` (`codex-app-server 0.179.0`). The image uses the latter official
 target; it is not a renamed CLI. The supervisor's `initialize` response uses
 native client identity generation rather than a fork-specific User-Agent name.
 See [the official identity audit](../../codex-rs/app-server/docs/cpa-official-identity.md)
@@ -217,14 +247,11 @@ for release artifact checks and the comparison command.
 
 ## Runtime timezone
 
-The supplied Compose configurations bind the deployment host's `/etc/localtime`
-read-only into the container. With no `TZ` override, the container and its workers
-therefore use the host's timezone rules, including date rollover and daylight
-saving changes. No country or language determines a default.
-
-A Docker image cannot discover an unmounted host timezone. Pulling a new image
-or restarting an existing container does not add a mount. Existing deployments
-must add the mount and recreate the container. For CPA's current
+The supplied Compose configurations set `TZ=Asia/Singapore` and mount
+`/usr/share/zoneinfo/Asia/Singapore` read-only at `/etc/localtime`. This keeps the
+worker on Singapore time even when the host uses another zone. The Docker host
+must provide the zoneinfo file. Recreate existing containers to apply these
+settings. For CPA's current
 `docker-compose.codex.yml`, the supplied
 [compose.cpa-timezone.yaml](compose.cpa-timezone.yaml) overlay adds it without
 changing credentials, data paths, image references or networking. Run from the
@@ -236,8 +263,8 @@ docker compose -f docker-compose.codex.yml \
   up -d --force-recreate codex-server
 ```
 
-Keep using both files for subsequent Compose operations, or copy the time mount
-into the existing service configuration. The overlay targets the `codex-server`
+Keep using both files for subsequent Compose operations, or copy the TZ setting
+and time mount into the existing service configuration. The overlay targets the `codex-server`
 service; use the existing service name if a deployment calls it something else.
 The bind source is resolved on the Docker daemon host. The standalone example
 assumes Linux; Docker Desktop has its own VM and file-sharing behavior.
@@ -245,20 +272,10 @@ assumes Linux; Docker Desktop has its own VM and file-sharing behavior.
 `/etc/localtime` is a regular file in the image, so a bind mount cannot replace
 the image's `Etc/UTC` zoneinfo file through Debian's default symlink. The image
 includes `tzdata` for explicit IANA `TZ` settings and native timezone lookup.
-An explicit `TZ` takes precedence over the mounted file; remove a conflicting
-`TZ` to follow the host. An unconfigured container with no mount retains UTC.
-
-On hosts that also provide `/etc/timezone`, it can additionally be mounted
-read-only to preserve the IANA name. This file is optional because not every
-Linux distribution has it. If only `/etc/localtime` is mounted and the image's
-name file is stale, the request adapter reports the actual offset, such as
-`UTC+09:00`, rather than an incorrect `Etc/UTC` name. This is the host's effective
-offset, not UTC+00:00.
-
-Compare the effective offset on the deployment host and in the container:
+Keep the configured IANA name and zoneinfo file consistent. The container
+should report the Singapore offset (`+0800`) even if the host uses another zone.
 
 ```sh
-date '+%Y-%m-%d %H:%M:%S %Z %z'
 docker compose exec codex-server date '+%Y-%m-%d %H:%M:%S %Z %z'
 docker inspect codex-server --format '{{json .Mounts}}'
 ```

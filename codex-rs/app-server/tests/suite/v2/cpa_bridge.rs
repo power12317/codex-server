@@ -27,6 +27,9 @@ mod time_context_tests;
 #[path = "cpa_bridge/parallel_tests.rs"]
 mod parallel_tests;
 
+#[path = "cpa_bridge/oauth_cleanup_tests.rs"]
+mod oauth_cleanup_tests;
+
 use anyhow::Result;
 use app_test_support::ChatGptIdTokenClaims;
 use app_test_support::MockResponsesConfig;

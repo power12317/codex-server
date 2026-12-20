@@ -1,4 +1,5 @@
 //! Credential-directory supervisor. Account code only runs in disposable children.
+mod oauth_cleanup;
 mod worker;
 use anyhow::Context;
 use axum::Router;
@@ -34,7 +35,7 @@ struct Master {
     shutdown: CancellationToken,
     root: PathBuf,
     state: PathBuf,
-    workers: Mutex<HashMap<String, Arc<Worker>>>,
+    workers: Arc<Mutex<HashMap<String, Arc<Worker>>>>,
     logins: Mutex<HashMap<String, String>>,
 }
 
@@ -53,7 +54,7 @@ pub async fn run() -> anyhow::Result<()> {
         shutdown: CancellationToken::new(),
         root,
         state,
-        workers: Mutex::default(),
+        workers: Arc::default(),
         logins: Mutex::default(),
     });
     master.reload(/*only*/ None).await?;
@@ -177,8 +178,9 @@ impl Master {
             .cloned()
             .collect();
         for id in stop {
-            if let Some(worker) = workers.remove(&id) {
+            if let Some(worker) = workers.get(&id) {
                 worker.stop().await?;
+                workers.remove(&id);
             }
             self.logins
                 .lock()
@@ -310,10 +312,24 @@ impl Master {
         let mut response = match method {
             "cpa/capabilities/read" => json!({"result":crate::cpa_bridge::capabilities()}),
             "cpa/credential/reload" => {
-                let params: codex_app_server_protocol::CpaCredentialReloadParams =
-                    serde_json::from_value(params)?;
-                self.reload(params.credential_id.as_deref()).await?;
-                json!({"result":crate::cpa_bridge::capabilities()})
+                let mut result = json!(crate::cpa_bridge::capabilities());
+                if let Some(cleanup) = params.get("cleanupLoginId") {
+                    self.cleanup_oauth_home(
+                        params["credentialId"]
+                            .as_str()
+                            .context("credentialId required")?,
+                        cleanup
+                            .as_str()
+                            .context("cleanupLoginId must be a string")?,
+                    )
+                    .await?;
+                    result["oauthHomeCleaned"] = json!(true);
+                } else {
+                    let params: codex_app_server_protocol::CpaCredentialReloadParams =
+                        serde_json::from_value(params)?;
+                    self.reload(params.credential_id.as_deref()).await?;
+                }
+                json!({"result":result})
             }
             "cpa/inference/start" | "cpa/auth/login/start" => {
                 let id = params["credentialId"]
@@ -333,11 +349,17 @@ impl Master {
                 }
                 let response = worker.rpc(method, params.clone()).await?;
                 if let Some(login) = response["result"]["loginId"].as_str() {
-                    self.logins
-                        .lock()
-                        .await
-                        .retain(|_, credential| credential != id);
-                    self.logins.lock().await.insert(login.into(), id.into());
+                    // A late reply from a stopped worker must not resurrect its login.
+                    let workers = self.workers.lock().await;
+                    anyhow::ensure!(
+                        workers
+                            .get(id)
+                            .is_some_and(|current| Arc::ptr_eq(current, &worker)),
+                        "Credential is stopped"
+                    );
+                    let mut logins = self.logins.lock().await;
+                    logins.retain(|_, credential| credential != id);
+                    logins.insert(login.into(), id.into());
                 }
                 response
             }

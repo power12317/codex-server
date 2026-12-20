@@ -32,6 +32,15 @@ pub enum JsonSchemaType {
     Multiple(Box<[JsonSchemaPrimitiveType]>),
 }
 
+/// Differences between a provider's schema and the schema sent to Responses.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CodeModeSchemaHint {
+    pub path: jsonptr::PointerBuf,
+    pub inferred_type: bool,
+    pub minimum: Option<serde_json::Number>,
+    pub maximum: Option<serde_json::Number>,
+}
+
 /// Tool parameter schema, built from typed fields or a complete caller-owned object.
 ///
 /// Typed fields and deserialization serve the native tool schema normalization
@@ -48,10 +57,9 @@ pub struct JsonSchema {
     /// Explicit ordinary MCP server input schema limit; never sent as JSON Schema.
     #[serde(skip)]
     pub mcp_input_schema_max_bytes: Option<usize>,
-    /// Pointers from the schema root to types inferred for Responses compatibility.
-    /// Code Mode can render the schema without those inferred constraints.
+    /// The root stores the information Code Mode needs after Responses normalization.
     #[serde(skip)]
-    pub inferred_type_paths: Box<[jsonptr::PointerBuf]>,
+    pub code_mode_hints: Box<[CodeModeSchemaHint]>,
     #[serde(rename = "$ref", skip_serializing_if = "Option::is_none")]
     pub schema_ref: Option<Box<str>>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]

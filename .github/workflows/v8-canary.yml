@@ -13,9 +13,9 @@ concurrency:
   group: ${{ github.workflow }}::${{ github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
   cancel-in-progress: ${{ github.ref_name != 'main' }}
 
-env:
-  CODEX_BAZEL_GCS_BUCKET: ${{ secrets.CODEX_BAZEL_GCS_BUCKET }}
-  CODEX_BAZEL_GCS_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.CODEX_BAZEL_GCS_WORKLOAD_IDENTITY_PROVIDER }}
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   metadata:
@@ -25,6 +25,7 @@ jobs:
       # Missing must mean "run" so they cannot silently skip the expensive V8
       # coverage while reporting success.
       canary_required: ${{ steps.changes.outputs.canary_required || 'true' }}
+      cargo_required: ${{ steps.changes.outputs.cargo_required || 'true' }}
       v8_version: ${{ steps.v8_version.outputs.version }}
       windows_source_required: ${{ steps.changes.outputs.windows_source_required }}
 
@@ -73,6 +74,13 @@ jobs:
         if: always() && !cancelled()
         uses: ./.github/actions/check-clean-worktree
 
+  cargo-v8-tests:
+    needs: metadata
+    if: ${{ needs.metadata.outputs.cargo_required == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cargo-v8-tests.yml
+
   build:
     name: Build ${{ matrix.variant }} ${{ matrix.target }}
     needs: metadata
@@ -81,11 +89,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
-      id-token: write
       actions: read
-    environment:
-      name: bazel
-      deployment: false
     strategy:
       fail-fast: false
       matrix:
@@ -126,13 +130,13 @@ jobs:
             sandbox: true
             target: x86_64-apple-darwin
             variant: ptrcomp-sandbox
-          - runner: macos-15-xlarge
+          - runner: macos-15
             bazel_config: ci-macos
             platform: macos_arm64
             sandbox: false
             target: aarch64-apple-darwin
             variant: release
-          - runner: macos-15-xlarge
+          - runner: macos-15
             bazel_config: ci-macos
             platform: macos_arm64
             sandbox: true
@@ -204,7 +208,7 @@ jobs:
             build
             "--platforms=@llvm//platforms:${PLATFORM}"
             "${pair_target}"
-            --build_metadata=COMMIT_SHA=$(git rev-parse HEAD)
+            "--build_metadata=COMMIT_SHA=$(git rev-parse HEAD)"
           )
 
           ./.github/scripts/run_bazel.py \

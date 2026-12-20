@@ -1,4 +1,5 @@
 //! The inference-only boundary must not interpret function calls or consume errors.
+use codex_api::AuthError;
 use codex_api::AuthProvider;
 use codex_api::Provider;
 use codex_api::ResponsesClient;
@@ -40,7 +41,9 @@ impl HttpTransport for ByteTransport {
 }
 struct NoAuth;
 impl AuthProvider for NoAuth {
-    fn add_auth_headers(&self, _: &mut HeaderMap) {}
+    fn add_auth_headers(&self, _: &mut HeaderMap) -> Result<(), AuthError> {
+        Ok(())
+    }
 }
 
 #[tokio::test]

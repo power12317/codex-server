@@ -83,6 +83,16 @@ pub trait ModelsEndpointClient: fmt::Debug + Send + Sync {
     /// Returns whether the currently resolved auth can use Codex backend-only models.
     fn uses_codex_backend(&self) -> ModelsEndpointFuture<'_, bool>;
 
+    /// Current auth for a direct OpenAI route where bundled metadata applies.
+    fn bundled_model_auth(&self) -> Option<AuthMode> {
+        None
+    }
+
+    /// Whether the inference route supports tool search without model metadata.
+    fn supports_tool_search_fallback(&self) -> bool {
+        false
+    }
+
     /// Returns whether this provider supports an authoritative catalog with OpenAI API keys.
     fn supports_api_key_models(&self) -> bool {
         false
@@ -168,6 +178,7 @@ type SharedModelsEndpointClient = Arc<dyn ModelsEndpointClient>;
 pub struct RefreshedModelCatalog {
     identity: String,
     models: Arc<[ModelInfo]>,
+    fetched_at: DateTime<Utc>,
 }
 
 /// Coordinates model discovery plus cached metadata on disk.
@@ -193,6 +204,12 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
 
     /// Latest successful provider response, only while its credentials are still current.
     fn refreshed_model_catalog(&self) -> Option<Arc<[ModelInfo]>> {
+        None
+    }
+
+    /// Only a recent provider fetch can establish access for an automatic switch.
+    /// A matching ETag can renew the disk cache without confirming access.
+    fn fresh_provider_models(&self) -> Option<Vec<ModelInfo>> {
         None
     }
 
@@ -596,14 +613,15 @@ impl ModelsManager for OpenAiModelsManager {
     }
 
     fn refreshed_model_catalog(&self) -> Option<Arc<[ModelInfo]>> {
-        let catalog = self.catalog_updates.borrow();
-        let catalog = catalog.as_ref()?;
-        if self.api_key_discovery_disabled()
-            || self.endpoint_client.identity().as_ref() != Some(&catalog.identity)
-        {
+        Some(Arc::clone(&self.current_provider_catalog()?.models))
+    }
+
+    fn fresh_provider_models(&self) -> Option<Vec<ModelInfo>> {
+        let catalog = self.current_provider_catalog()?;
+        if (Utc::now() - catalog.fetched_at).to_std().ok()? > DEFAULT_MODEL_CACHE_TTL {
             return None;
         }
-        Some(Arc::clone(&catalog.models))
+        Some(catalog.models.to_vec())
     }
 
     fn refresh_originator_catalogs(
@@ -756,7 +774,46 @@ impl ModelsManager for OpenAiModelsManager {
                     model: model.into(),
                 })
             };
-            construct_model_info(model, remote, config)
+            // Recover settings for a requested model without adding it to the provider's picker.
+            let remote = remote.or_else(|| {
+                if config.model_catalog.is_some() || self.settings.skip_bundled_seed {
+                    return None;
+                }
+                let bundled = self.catalog_source.fallback_models()?;
+                let auth = self.endpoint_client.bundled_model_auth()?;
+                let Some(entry) = bundled.iter().find(|entry| entry.slug == model) else {
+                    if !auth.has_chatgpt_account() {
+                        return None;
+                    }
+                    // Keep the bundled default's instructions, tools and request format together.
+                    let default = bundled
+                        .iter()
+                        .filter(|entry| entry.visibility == ModelVisibility::List)
+                        .min_by_key(|entry| entry.priority)?;
+                    tracing::warn!("Unknown ChatGPT model. Using the bundled default's metadata.");
+                    return Some(CatalogModel {
+                        model: ModelInfo {
+                            display_name: model.to_owned(),
+                            ..default.clone()
+                        }
+                        .into(),
+                        origin: ModelOrigin::Synthetic,
+                    });
+                };
+                (auth.uses_codex_backend() || entry.supported_in_api).then(|| CatalogModel {
+                    model: entry.clone().into(),
+                    origin: ModelOrigin::Bundled,
+                })
+            });
+            let mut resolved = construct_model_info(model, remote, config);
+            // Sending every tool schema can exhaust the context even after compaction.
+            if resolved.origin == ModelOrigin::Synthetic
+                && config.model_catalog.is_none()
+                && self.endpoint_client.supports_tool_search_fallback()
+            {
+                resolved.supports_search_tool = true;
+            }
+            resolved
         })
     }
 
@@ -794,6 +851,16 @@ impl OpenAiModelsManager {
         catalog.initialized
             && catalog.entry.identity.is_some()
             && catalog.entry.identity == self.endpoint_client.identity()
+    }
+
+    fn current_provider_catalog(&self) -> Option<Arc<RefreshedModelCatalog>> {
+        let catalog = self.catalog_updates.borrow().clone()?;
+        if self.api_key_discovery_disabled()
+            || self.endpoint_client.identity().as_ref() != Some(&catalog.identity)
+        {
+            return None;
+        }
+        Some(catalog)
     }
 
     /// Selects the catalog available under the current provider and auth identity.
@@ -1020,12 +1087,14 @@ impl OpenAiModelsManager {
         {
             return Ok(Resolution::Fetched(None));
         }
+        let fetched_at = Utc::now();
         let refreshed = Arc::new(RefreshedModelCatalog {
             identity: identity.clone(),
             models: models.clone().into(),
+            fetched_at,
         });
         let entry = ModelsCacheEntry {
-            fetched_at: Utc::now(),
+            fetched_at,
             etag,
             client_version: Some(client_version),
             identity: Some(identity),

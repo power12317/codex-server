@@ -7,16 +7,17 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   # Keep reusable workflow calls alphabetized. The `required` job below is the
   # version-controlled list that the main-branch ruleset should require.
   bazel:
     permissions:
       contents: read
-      id-token: write
     name: Bazel
     uses: ./.github/workflows/bazel.yml
-    secrets: inherit
 
   bazel-result:
     name: Bazel result
@@ -32,38 +33,30 @@ jobs:
   blob-size-policy:
     name: Blob size policy
     uses: ./.github/workflows/blob-size-policy.yml
-    secrets: inherit
 
   cargo-deny:
     name: cargo-deny
     uses: ./.github/workflows/cargo-deny.yml
-    secrets: inherit
 
   codespell:
     name: Codespell
     uses: ./.github/workflows/codespell.yml
-    secrets: inherit
 
   repo-checks:
     name: repo-checks
     uses: ./.github/workflows/repo-checks.yml
-    secrets: inherit
 
   rust-ci:
     permissions:
       contents: read
-      id-token: write
     name: rust-ci
     uses: ./.github/workflows/rust-ci.yml
-    secrets: inherit
 
   sdk:
     permissions:
       contents: read
-      id-token: write
     name: sdk
     uses: ./.github/workflows/sdk.yml
-    secrets: inherit
 
   required:
     name: CI required

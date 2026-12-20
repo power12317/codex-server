@@ -9,6 +9,7 @@ fn capabilities_describe_actual_delivery_and_ticket_support() {
             "runtimeVersion": env!("CARGO_PKG_VERSION"),
             "upstreamRevision": UPSTREAM,
             "manualOAuth": true,
+            "videoRead": true,
             "upstreamLogs": true,
             "upstreamBodyLogs": true,
             "executionMode": "inference-only",

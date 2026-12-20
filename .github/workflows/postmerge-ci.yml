@@ -15,19 +15,15 @@ jobs:
   rust-ci-full:
     permissions:
       contents: read
-      id-token: write
     name: rust-ci-full
     uses: ./.github/workflows/rust-ci-full.yml
-    secrets: inherit
 
   v8-canary:
     name: v8-canary
     permissions:
       contents: read
       actions: read
-      id-token: write
     uses: ./.github/workflows/v8-canary.yml
-    secrets: inherit
 
   results:
     name: Postmerge CI results

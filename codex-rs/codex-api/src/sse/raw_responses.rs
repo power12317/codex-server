@@ -13,7 +13,7 @@ pub struct RawResponseStream {
     pub events: mpsc::Receiver<Result<Value, ApiError>>,
 }
 
-pub(crate) fn raw_response_stream(response: StreamResponse) -> RawResponseStream {
+pub fn raw_response_stream(response: StreamResponse) -> RawResponseStream {
     let treatment = treatment_from_headers(&response.headers).unwrap_or_default();
     let (raw_tx, events) = mpsc::channel(/*buffer*/ 1);
     let (derived_tx, mut derived_rx) = mpsc::channel(/*buffer*/ 1);
@@ -33,6 +33,7 @@ pub(crate) fn raw_response_stream(response: StreamResponse) -> RawResponseStream
         /*telemetry*/ None,
         treatment,
         Some(raw_tx),
+        /*chunked*/ false,
     ));
     RawResponseStream {
         status: response.status,

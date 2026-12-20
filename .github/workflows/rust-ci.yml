@@ -3,9 +3,8 @@ on:
   workflow_call:
   workflow_dispatch:
 
-env:
-  CODEX_BAZEL_GCS_BUCKET: ${{ secrets.CODEX_BAZEL_GCS_BUCKET }}
-  CODEX_BAZEL_GCS_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.CODEX_BAZEL_GCS_WORKLOAD_IDENTITY_PROVIDER }}
+permissions:
+  contents: read
 
 jobs:
   # --- Detect changed paths so the fast PR workflow only runs relevant jobs ---
@@ -51,10 +50,12 @@ jobs:
             [[ $f == .github/* ]] && workflows=true
           done
 
-          echo "argument_comment_lint=$argument_comment_lint" >> "$GITHUB_OUTPUT"
-          echo "argument_comment_lint_package=$argument_comment_lint_package" >> "$GITHUB_OUTPUT"
-          echo "codex=$codex" >> "$GITHUB_OUTPUT"
-          echo "workflows=$workflows" >> "$GITHUB_OUTPUT"
+          {
+            echo "argument_comment_lint=$argument_comment_lint"
+            echo "argument_comment_lint_package=$argument_comment_lint_package"
+            echo "codex=$codex"
+            echo "workflows=$workflows"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check for a clean worktree
         if: always() && !cancelled()
@@ -168,16 +169,12 @@ jobs:
   argument_comment_lint_prebuilt:
     permissions:
       contents: read
-      id-token: write
     name: Argument comment lint - ${{ matrix.name }}
     # Keep this Bazel job advisory until the public build and cache rollout is verified.
     continue-on-error: true
     runs-on: ${{ matrix.runs_on || matrix.runner }}
     timeout-minutes: ${{ matrix.timeout_minutes }}
     needs: changed
-    environment:
-      name: bazel
-      deployment: false
     strategy:
       fail-fast: false
       matrix:
@@ -186,14 +183,12 @@ jobs:
             runner: ubuntu-24.04
             timeout_minutes: 30
           - name: macOS
-            runner: macos-15-xlarge
+            runner: macos-15
             timeout_minutes: 30
           - name: Windows
             runner: windows-x64
             timeout_minutes: 30
-            runs_on:
-              group: ${{ github.event.repository.name }}-runners
-              labels: ${{ github.event.repository.name }}-windows-x64
+            runs_on: windows-2025
     steps:
       - name: Check whether argument comment lint should run
         id: argument_comment_lint_gate

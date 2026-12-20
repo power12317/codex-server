@@ -1105,6 +1105,13 @@ class ConfigReadParams(BaseModel):
             description="Optional working directory to resolve project config layers. If specified, return the effective config as seen from that directory (i.e., including any project layers between `cwd` and the project/repo root)."
         ),
     ] = None
+    exclude_origins: Annotated[
+        bool | None,
+        Field(
+            alias="excludeOrigins",
+            description="Return an empty `origins` map when only the configuration values are needed.",
+        ),
+    ] = None
     include_layers: Annotated[bool | None, Field(alias="includeLayers")] = None
 
 
@@ -1414,6 +1421,15 @@ class CpaTicketRoute(BaseModel):
     field__oailb: Annotated[CpaTicketCookie, Field(alias="__oailb")]
 
 
+class CpaVideo(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    data_base64: Annotated[str, Field(alias="dataBase64")]
+    file_id: Annotated[str, Field(alias="fileId")]
+
+
 class CreditsSnapshot(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1458,6 +1474,20 @@ class DeprecationNoticeNotification(BaseModel):
 
 class DesktopOnboardingEntrypoint(RootModel[Literal["life_sciences"]]):
     root: Literal["life_sciences"]
+
+
+class DismissOrganizationMessageParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    message_id: Annotated[str, Field(alias="messageId")]
+    scope_id: Annotated[str, Field(alias="scopeId")]
+
+
+class DismissOrganizationMessageResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
 
 
 class InputTextDynamicToolCallOutputContentItem(BaseModel):
@@ -1572,6 +1602,15 @@ class EnvironmentConnectionNotification(BaseModel):
     thread_id: Annotated[str, Field(alias="threadId")]
 
 
+class EnvironmentPathUri(RootModel[str]):
+    root: Annotated[
+        str,
+        Field(
+            description="A registered environment and absolute file path, serialized as `env://<registered-id>/<path>`. The host is the full, lowercase ID. A second leading slash in the path introduces a UNC server and share. Chat aliases are not stable enough to store here."
+        ),
+    ]
+
+
 class EnvironmentSkillsParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -1607,12 +1646,24 @@ class ExperimentalFeatureListParams(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    compact: Annotated[
+        bool | None,
+        Field(
+            description="Return this page in `states` instead of `data`, keeping any display text."
+        ),
+    ] = None
     cursor: Annotated[
         str | None, Field(description="Opaque pagination cursor returned by a previous call.")
     ] = None
     limit: Annotated[
         int | None,
         Field(description="Optional page size; defaults to a reasonable server-side value.", ge=0),
+    ] = None
+    names: Annotated[
+        list[str] | None,
+        Field(
+            description="Restrict the catalog to these names before pagination. Unknown names are ignored."
+        ),
     ] = None
     thread_id: Annotated[
         str | None,
@@ -1629,6 +1680,17 @@ class ExperimentalFeatureStage(Enum):
     stable = "stable"
     deprecated = "deprecated"
     removed = "removed"
+
+
+class ExperimentalFeatureState1(RootModel[tuple[str, ExperimentalFeatureStage, bool, bool]]):
+    root: Annotated[
+        tuple[str, ExperimentalFeatureStage, bool, bool],
+        Field(
+            description="`[name, stage, enabled, defaultEnabled]` when all display fields are null, otherwise the complete feature record.",
+            max_length=4,
+            min_length=4,
+        ),
+    ]
 
 
 class ExternalAgentConfigDetectParams(BaseModel):
@@ -2079,6 +2141,12 @@ class EncryptedContentFunctionCallOutputContentItem(BaseModel):
     ]
 
 
+class FunctionCallOutputKind(Enum):
+    tool_result = "toolResult"
+    delegation = "delegation"
+    automation = "automation"
+
+
 class FuzzyFileSearchMatchType(Enum):
     file = "file"
     directory = "directory"
@@ -2202,6 +2270,14 @@ class GatewayOAuthTarget(RootModel[ConfigServerGatewayOAuthTarget]):
             description="An explicit service to authorize instead of the selected model provider."
         ),
     ]
+
+
+class GatewayOrganizationMessageState(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    dismissed_message_id: Annotated[str | None, Field(alias="dismissedMessageId")] = None
+    scope_id: Annotated[str, Field(alias="scopeId")]
 
 
 class GcpProviderId(RootModel[Literal["gcp"]]):
@@ -3169,6 +3245,26 @@ class MergeStrategy(Enum):
     upsert = "upsert"
 
 
+class MessageFileEnvironment(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    cwd: Annotated[
+        LegacyAppPathString | None,
+        Field(
+            description="Working directory of the originating step, used to resolve relative links. Earlier messages may contain only workspace roots."
+        ),
+    ] = None
+    environment_id: Annotated[str, Field(alias="environmentId")]
+    workspace_roots: Annotated[
+        list[LegacyAppPathString],
+        Field(
+            alias="workspaceRoots",
+            description="Absolute workspace roots in the originating computer's native path format.",
+        ),
+    ]
+
+
 class MessagePhase(Enum):
     commentary = "commentary"
     partial_answer = "partial_answer"
@@ -3567,6 +3663,7 @@ class UpdatePatchChangeKind(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    move_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="movePathUri")] = None
     move_path: str | None = None
     type: Annotated[Literal["update"], Field(title="UpdatePatchChangeKindType")]
 
@@ -6339,6 +6436,7 @@ class ImageViewThreadItem(BaseModel):
     ] = None
     id: str
     path: LegacyAppPathString
+    path_uri: Annotated[EnvironmentPathUri | None, Field(alias="pathUri")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -7435,6 +7533,7 @@ class GeneratedImageThreadTurnMetadataRecord(BaseModel):
     file_id: Annotated[str | None, Field(alias="fileId")] = None
     has_panorama_prompt: Annotated[bool | None, Field(alias="hasPanoramaPrompt")] = None
     saved_path: Annotated[LegacyAppPathString | None, Field(alias="savedPath")] = None
+    saved_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="savedPathUri")] = None
     status: str
     transparent_background: Annotated[bool | None, Field(alias="transparentBackground")] = None
     type: Annotated[
@@ -7998,6 +8097,16 @@ class WindowsWorldWritableWarningNotification(BaseModel):
     extra_count: Annotated[int, Field(alias="extraCount", ge=0)]
     failed_scan: Annotated[bool, Field(alias="failedScan")]
     sample_paths: Annotated[list[str], Field(alias="samplePaths")]
+
+
+class WorkspaceAnnouncement(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    button_label: Annotated[str | None, Field(alias="buttonLabel")] = None
+    id: str
+    message: str
+    title: str | None = None
 
 
 class WorkspaceMessageType(Enum):
@@ -9054,6 +9163,18 @@ class AccountWorkspaceMessagesReadRequest(BaseModel):
     params: Annotated[None, Field(None)] = None
 
 
+class AccountOrganizationMessagesDismissRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["account/organizationMessages/dismiss"],
+        Field(title="Account/organizationMessages/dismissRequestMethod"),
+    ]
+    params: DismissOrganizationMessageParams
+
+
 class AccountSendAddCreditsNudgeEmailRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -9565,18 +9686,13 @@ class ExperimentalFeature(BaseModel):
     ]
 
 
-class ExperimentalFeatureListResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    data: list[ExperimentalFeature]
-    next_cursor: Annotated[
-        str | None,
+class ExperimentalFeatureState(RootModel[ExperimentalFeatureState1 | ExperimentalFeature]):
+    root: Annotated[
+        ExperimentalFeatureState1 | ExperimentalFeature,
         Field(
-            alias="nextCursor",
-            description="Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
+            description="`[name, stage, enabled, defaultEnabled]` when all display fields are null, otherwise the complete feature record."
         ),
-    ] = None
+    ]
 
 
 class ExternalAgentConfigImportHistoryRecordSuccessParams(BaseModel):
@@ -9732,6 +9848,10 @@ class FileUpdateChange(BaseModel):
     diff: str
     kind: PatchChangeKind
     path: str
+    path_uri: Annotated[
+        EnvironmentPathUri | None,
+        Field(alias="pathUri", description="Older servers omit this field."),
+    ] = None
 
 
 class InputImageFunctionCallOutputContentItem(BaseModel):
@@ -10138,6 +10258,7 @@ class ImageGenerationInputImage(BaseModel):
         populate_by_name=True,
     )
     path: LegacyAppPathString
+    path_uri: Annotated[EnvironmentPathUri | None, Field(alias="pathUri")] = None
     sha256: Annotated[
         str,
         Field(description="Lowercase SHA-256 of the file bytes read before image normalization."),
@@ -10565,6 +10686,7 @@ class OtelRequirements(BaseModel):
     log_sse_deltas: bool | None = None
     log_user_prompt: bool | None = None
     metrics_exporter: OtelExporter | None = None
+    resource_attributes: dict[str, Any] | None = None
     span_attributes: dict[str, Any] | None = None
     tool_result: OtelToolResultLogConfig | None = None
     trace_exporter: OtelExporter | None = None
@@ -11982,7 +12104,21 @@ class FileIdThreadItem(BaseModel):
         ),
     ] = None
     revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
-    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
+    saved_path: Annotated[
+        AbsolutePathBuf | None,
+        Field(
+            alias="savedPath",
+            description="Absolute spelling on the producing machine, which can run another OS.",
+        ),
+    ] = None
+    saved_path_display: Annotated[
+        str | None,
+        Field(
+            alias="savedPathDisplay",
+            description="Original spelling for display only when the file's machine is unknown and the legacy savedPath field cannot represent the path on this OS.",
+        ),
+    ] = None
+    saved_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="savedPathUri")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -12031,7 +12167,21 @@ class ResultThreadItem(BaseModel):
         ),
     ] = None
     revised_prompt: Annotated[str | None, Field(alias="revisedPrompt")] = None
-    saved_path: Annotated[AbsolutePathBuf | None, Field(alias="savedPath")] = None
+    saved_path: Annotated[
+        AbsolutePathBuf | None,
+        Field(
+            alias="savedPath",
+            description="Absolute spelling on the producing machine, which can run another OS.",
+        ),
+    ] = None
+    saved_path_display: Annotated[
+        str | None,
+        Field(
+            alias="savedPathDisplay",
+            description="Original spelling for display only when the file's machine is unknown and the legacy savedPath field cannot represent the path on this OS.",
+        ),
+    ] = None
+    saved_path_uri: Annotated[EnvironmentPathUri | None, Field(alias="savedPathUri")] = None
     started_at_ms: Annotated[
         int | None,
         Field(
@@ -13077,6 +13227,26 @@ class ErrorNotification(BaseModel):
     will_retry: Annotated[bool, Field(alias="willRetry")]
 
 
+class ExperimentalFeatureListResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    data: Annotated[
+        list[ExperimentalFeature], Field(description="Full feature records, empty in compact mode.")
+    ]
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            alias="nextCursor",
+            description="Opaque cursor to pass to the next call to continue after the last item. If None, there are no more items to return.",
+        ),
+    ] = None
+    states: Annotated[
+        list[ExperimentalFeatureState] | None,
+        Field(description="Compact rows in catalog order. Omitted for a regular or empty page."),
+    ] = None
+
+
 class ExternalAgentConfigImportCompletedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13196,6 +13366,12 @@ class GetWorkspaceMessagesResponse(BaseModel):
             description="Whether the workspace-message backend route is available for this client.",
         ),
     ]
+    gateway: Annotated[
+        GatewayOrganizationMessageState | None,
+        Field(
+            description="Present only for enrolled gateway delivery; dismissal is local to CODEX_HOME."
+        ),
+    ] = None
     messages: Annotated[
         list[WorkspaceMessage],
         Field(description="Active workspace messages returned by the backend."),
@@ -13721,6 +13897,13 @@ class AgentMessageThreadItem(BaseModel):
         ),
     ] = None
     delivery: AgentMessageDelivery | None = None
+    file_environment: Annotated[
+        MessageFileEnvironment | None,
+        Field(
+            alias="fileEnvironment",
+            description="File location captured with this message. Older history may lack this information.",
+        ),
+    ] = None
     id: str
     memory_citation: Annotated[MemoryCitation | None, Field(alias="memoryCitation")] = None
     moderation: AgentMessageModeration | None = None
@@ -13749,6 +13932,19 @@ class FunctionCallOutputThreadItem(BaseModel):
         ),
     ] = None
     id: str
+    is_steer: Annotated[
+        bool | None,
+        Field(
+            alias="isSteer",
+            description="A delivery to an active turn can be a prompt, but cannot open its summary.",
+        ),
+    ] = None
+    kind: Annotated[
+        FunctionCallOutputKind | None,
+        Field(
+            description="Sender-provided classification. Absent or null for unclassified outputs."
+        ),
+    ] = None
     name: str
     namespace: str | None = None
     output: FunctionCallOutputBody
@@ -14059,6 +14255,12 @@ class TurnToolOutput(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+    kind: Annotated[
+        FunctionCallOutputKind | None,
+        Field(
+            description="Delegation and automation prompts require string output. Only an opening prompt can appear in a turn summary. Omit or pass null for legacy detection."
+        ),
+    ] = None
     name: str
     namespace: str | None = None
     output: FunctionCallOutputBody
@@ -14207,6 +14409,13 @@ class ConfigRequirements(BaseModel):
     models: ModelsRequirements | None = None
     otel: OtelRequirements | None = None
     sqlite_home: Annotated[str | None, Field(alias="sqliteHome")] = None
+    workspace_announcements: Annotated[
+        list[WorkspaceAnnouncement] | None,
+        Field(
+            alias="workspaceAnnouncements",
+            description="Managed workspace announcements in display order.",
+        ),
+    ] = None
 
 
 class ConfigRequirementsReadResponse(BaseModel):
@@ -15247,6 +15456,7 @@ class ClientRequest(
         | AccountRateLimitResetCreditConsumeRequest
         | AccountUsageReadRequest
         | AccountWorkspaceMessagesReadRequest
+        | AccountOrganizationMessagesDismissRequest
         | AccountSendAddCreditsNudgeEmailRequest
         | FeedbackUploadRequest
         | FeedbackSaveRequest
@@ -15360,6 +15570,7 @@ class ClientRequest(
         | AccountRateLimitResetCreditConsumeRequest
         | AccountUsageReadRequest
         | AccountWorkspaceMessagesReadRequest
+        | AccountOrganizationMessagesDismissRequest
         | AccountSendAddCreditsNudgeEmailRequest
         | FeedbackUploadRequest
         | FeedbackSaveRequest

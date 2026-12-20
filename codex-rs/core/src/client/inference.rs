@@ -242,6 +242,8 @@ fn worker_owned_field(key: &str) -> bool {
                 | "installation_id"
                 | "user_agent"
                 | "originator"
+                | "sampling_request_id"
+                | "predecessor_response_ids"
                 | "device_id"
                 | "access_programs"
                 | "request_country"
@@ -310,15 +312,10 @@ pub async fn prepare_inference_request(
         &session.metadata,
         false,
     )?;
-    body.access_programs = crate::cyber_access_program::for_auth(
-        setup.auth.as_ref(),
-        parsed.prompt.cyber_access_program,
-        client.api_key_cyber_access_programs,
-    )?;
-    client.validate_required_cyber_access_program(body.access_programs)?;
+    body.access_programs = client.request_access_programs(&parsed.prompt, setup)?;
     let mut options = ResponsesHttpExecutor::new(&client)
         .build_responses_options(
-            &session.session.turn_state,
+            &session.session.turn_state.token,
             &session.metadata,
             Compression::None,
             model_info.use_responses_lite,
@@ -360,6 +357,9 @@ fn caller_metadata(request: &Map<String, Value>) -> anyhow::Result<HashMap<Strin
                         | "cookies"
                         | "account_id"
                         | "request_country"
+                        | "originator"
+                        | "sampling_request_id"
+                        | "predecessor_response_ids"
                         | "guardian_credits_requested"
                         | "parent_response_id"
                         | "installation_id"
@@ -408,4 +408,12 @@ fn caller_metadata(request: &Map<String, Value>) -> anyhow::Result<HashMap<Strin
         }
     }
     Ok(result)
+}
+
+/// Check the same business input parser before reserving an upload.
+pub fn validate_video_request(
+    config: &crate::config::Config,
+    request: &Map<String, Value>,
+) -> anyhow::Result<()> {
+    InferenceRequest::parse(config, request).map(|_| ())
 }

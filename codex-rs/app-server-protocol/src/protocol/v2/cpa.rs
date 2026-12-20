@@ -1,4 +1,4 @@
-//! Model-only CPA extensions to the app-server envelope. No agent/tool execution.
+//! CPA inference extensions. Client tools stay caller-owned. Hosted video reads are opt-in.
 use crate::JsonSchema;
 use crate::TS;
 use serde::Deserialize;
@@ -13,6 +13,8 @@ pub struct CpaCapabilitiesReadParams {}
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct CpaCapabilitiesReadResponse {
+    #[serde(default)]
+    pub video_read: bool,
     pub runtime_version: String,
     pub upstream_revision: String,
     #[serde(rename = "manualOAuth")]
@@ -65,6 +67,10 @@ pub struct CpaInferenceStartParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session_instructions: Option<CpaSessionInstructions>,
+    /// Private upload bytes for one explicitly server-executed video reference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub video: Option<CpaVideo>,
     pub request: serde_json::Map<String, Value>,
 }
 
@@ -292,6 +298,14 @@ pub enum CpaSessionInstructionsFrameType {
     Append,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "v2/")]
+pub struct CpaVideo {
+    pub file_id: String,
+    pub data_base64: String,
+}
+
 impl std::fmt::Debug for CpaInferenceStartParams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut value = f.debug_struct("CpaInferenceStartParams");
@@ -302,7 +316,7 @@ impl std::fmt::Debug for CpaInferenceStartParams {
             .field("source_format", &self.source_format)
             .field("session_id", &self.session_id)
             .field("session_instructions", &self.session_instructions);
-        if self.session_instructions.is_some() {
+        if self.session_instructions.is_some() || self.video.is_some() {
             value.field("request", &"[managed request body suppressed]");
         } else {
             value.field("request", &self.request);

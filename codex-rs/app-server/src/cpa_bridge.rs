@@ -1,4 +1,4 @@
-//! Model-only CPA extension boundary, without a ThreadManager or tool runtime.
+//! CPA inference without an agent loop. Only explicit hosted video reads run here.
 mod contexts;
 mod identity_response;
 mod login;
@@ -6,6 +6,7 @@ mod response_stream;
 pub(crate) mod session_instructions;
 mod ticket;
 mod upstream;
+mod video;
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::ConnectionRequestId;
 use crate::outgoing_message::OutgoingMessageSender;
@@ -34,7 +35,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 pub(crate) use upstream::record as record_request;
 
-const UPSTREAM: &str = "cc02805fc5bdf6690c3aae14678d5785c55909f8";
+const UPSTREAM: &str = "a4b1d1879f9bb9f082e6930a55fdacea9a747cca";
 
 type BridgeResult<T> = std::result::Result<T, JSONRPCErrorError>;
 
@@ -282,6 +283,7 @@ impl CpaBridge {
         id: &ConnectionRequestId,
         params: &CpaInferenceStartParams,
         session: &codex_core::InferenceSession,
+        video_owner: Option<&codex_login::AuthOwner>,
     ) -> BridgeResult<StreamResponse> {
         self.auth.reload().await;
         self.config_manager
@@ -326,6 +328,11 @@ impl CpaBridge {
         )
         .await
         .map_err(|error| failure(502, &error.to_string()))?;
+        if let Some(owner) = video_owner
+            && (setup.auth_owner.as_ref() != Some(owner) || !owner.is_current())
+        {
+            return Err(failure(409, "Video authentication changed"));
+        }
         let mut provider = setup.api_provider.clone();
         let factory = setup.http_client_factory.clone();
         let request_auth = setup.api_auth.clone();
@@ -439,6 +446,23 @@ impl CpaBridge {
                 "turnStateSentLength": options.extra_headers.get("x-codex-turn-state").map(|value| value.as_bytes().len()),
             }),
         );
+        if let Some(owner) = video_owner {
+            if !owner.is_current() {
+                return Err(failure(409, "Video authentication changed"));
+            }
+            // Bypass the diagnostic tee for every private round, including image inputs.
+            let mut options = options;
+            for (name, value) in &codex_login::default_client::default_headers() {
+                options
+                    .extra_headers
+                    .entry(name.clone())
+                    .or_insert(value.clone());
+            }
+            return ResponsesClient::new(transport.inner, provider, request_auth)
+                .stream_prepared_body_with_privacy(body, options, true)
+                .await
+                .map_err(|_| failure(502, "Video model request failed"));
+        }
         if params.capture_ticket_snapshot == Some(true) {
             transport.ticket_model = body.get("model").and_then(Value::as_str).map(str::to_owned);
         }
@@ -457,7 +481,20 @@ impl CpaBridge {
     ) -> BridgeResult<()> {
         // A model invocation has one send owner. Authentication recovery and
         // resubmission after an upstream error belong to CPA/the caller.
-        let mut stream = self.open(id, params, session).await?;
+        if params.video.is_some() {
+            let delivery = video::Delivery {
+                bridge: self,
+                id,
+                started,
+                request_id: &params.request_id,
+                identities: identity_response::IdentityResponse::new(
+                    codex_core::InferenceIdentity::from_request(&params.request),
+                    session.mapping(),
+                ),
+            };
+            return video::run(self, params, session, delivery).await;
+        }
+        let mut stream = self.open(id, params, session, None).await?;
         let identities = identity_response::IdentityResponse::new(
             codex_core::InferenceIdentity::from_request(&params.request),
             session.mapping(),
@@ -528,6 +565,7 @@ impl CpaBridge {
 
 pub(crate) fn capabilities() -> CpaCapabilitiesReadResponse {
     CpaCapabilitiesReadResponse {
+        video_read: true,
         runtime_version: env!("CARGO_PKG_VERSION").into(),
         upstream_revision: UPSTREAM.into(),
         manual_oauth: true,
@@ -599,6 +637,7 @@ fn api_failure(error: ApiError) -> JSONRPCErrorError {
 }
 
 fn validate(params: &CpaInferenceStartParams) -> BridgeResult<()> {
+    video::validate(params)?;
     session_instructions::validate(params, false)?;
     for value in [
         &params.request_id,
