@@ -3,6 +3,7 @@ name: Publish Codex Server image
 on:
   push:
     branches: [main]
+    paths-ignore: ['.github/**']
     tags: ['rust-v*']
   workflow_dispatch:
 
