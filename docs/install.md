@@ -101,3 +101,18 @@ event identifies the credential, PID, private state directory and config path.
 prefixes are retained for compatibility. Worker stdout is reserved for internal
 JSON-RPC messages. See the [API reference](codex-server-api.md#diagnostics) for
 diagnostic notifications delivered to clients.
+
+### Interactive CLI diagnostics
+
+By default, each TUI launch writes its own plaintext diagnostics under `$CODEX_HOME/log/tui/`. Each run keeps its two most recent files, up to 1 MiB each. At startup the TUI removes runs that have been inactive for 72 hours. These files exclude embedded app-server events and spans and use a fixed filter, so `RUST_LOG=off` does not disable them.
+
+Setting `log_dir` moves these files to `<log_dir>/tui/` and enables an additional `codex-tui.log` that honors `RUST_LOG`.
+
+```bash
+codex -c log_dir=./.codex-log
+tail -F ./.codex-log/codex-tui.log
+```
+
+The non-interactive mode (`codex exec`) defaults to `RUST_LOG=error`, but messages are printed inline, so there is no need to monitor a separate file.
+
+See the Rust documentation on [`RUST_LOG`](https://docs.rs/env_logger/latest/env_logger/#enabling-logging) for more information on the configuration options.

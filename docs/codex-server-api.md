@@ -183,11 +183,35 @@ For an existing managed credential, the flat fields are `id_token`,
 addition to the control fields above. A native CLI `auth.json` with nested
 `tokens` is not the same format. OAuth populates the managed format; no mirrored
 private `auth.json` is created. Reauthorization uses the existing filename.
+When OAuth provides an explicit plan, the worker updates the top-level
+`plan_type` from the ID token, falling back to the access token if its account
+does not conflict. Without a plan claim the current value is preserved.
 
 To disable an account, set `disabled: true`, set `codex_cli.enabled: false`, or
 remove the file, then optionally call reload. The master stops its worker and
 in-flight requests; private state remains. The application owns account choice
 and scheduling. There is no automatic credential selection in inference requests.
+
+### Cleaning up a temporary OAuth home
+
+Ordinary reloads and the watcher never delete worker homes. After saving the
+permanent credential, CPA may retire a single temporary login as follows.
+
+1. Under the original credential lock, replace the temporary JSON with a tokenless
+   placeholder containing `type: "codex"`, `auth_kind: "oauth"`, `disabled: true`,
+   `codex_cli.enabled: false` and `cpa_oauth_cleanup_login_id` set to the login ID.
+   Release the lock, leaving both files in place.
+2. Call the master's `cpa/credential/reload` with `credentialId` (a lowercase,
+   hyphenated v4 UUID followed by `.json`, with no path components) and
+   `cleanupLoginId` (the exact nonempty login ID). The master locks the sidecar,
+   reaps the worker if still running, rechecks the placeholder and removes only
+   that worker's home. A missing home is a successful retry with valid proof.
+3. Only `result.oauthHomeCleaned == true` confirms that the home is gone.
+   If an older master returns ordinary reload success without this receipt,
+   CPA warns the operator to upgrade and leaves the home unconfirmed. In
+   either success case, CPA reacquires the lock, verifies ownership and removes
+   only this login's disabled placeholder JSON and sidecar. On RPC error, CPA
+   keeps the disabled, tokenless placeholder and its sidecar for retry.
 
 ## Inference request
 

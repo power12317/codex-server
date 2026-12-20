@@ -112,6 +112,7 @@ jobs:
           retention-days: 1
 
   manifest:
+    if: github.repository == 'power12317/codex-server' && github.ref == 'refs/heads/codex/native-model-runtime'
     name: Publish multiarch manifest
     needs: image
     runs-on: ubuntu-24.04

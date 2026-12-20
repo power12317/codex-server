@@ -20,7 +20,7 @@ The workflows in this directory are split so that pull requests get fast, review
 ## Post-Merge On `main`
 
 - `bazel.yml` also runs on pushes to `main`.
-  This re-verifies the merged Bazel path and populates the public GCS cache.
+  This verifies the merged revision with a repository-scoped cache.
 - `rust-ci-full.yml` is the full Cargo-native verification workflow.
   It keeps the heavier checks off the PR path while still validating them after merge:
   - the full Cargo `clippy` matrix
@@ -36,20 +36,15 @@ The workflows in this directory are split so that pull requests get fast, review
 - Keep `rust-ci.yml` fast enough that it usually does not dominate PR latency.
 - Reserve `rust-ci-full.yml` for heavyweight Cargo-native coverage that Bazel does not replace yet.
 
-### Public Bazel action cache
+## Fork release boundary
 
-Set `CODEX_BAZEL_GCS_BUCKET` and `CODEX_BAZEL_GCS_WORKLOAD_IDENTITY_PROVIDER`
-as GitHub Actions secrets in `openai/codex`. They identify the bucket and its
-GitHub OIDC provider. The job exchanges its identity for temporary Google
-credentials. Protected main pushes populate the cache. Protected main
-dispatches and Rust release tags can read it. Pull requests build without
-GCS credentials.
+CI uses GitHub-hosted runners, read-only repository permissions and
+repository-scoped artifacts and caches. Public SDK, toolchain and compatibility
+release downloads remain read-only. CI does not request cloud credentials.
 
-After a main push populates the cache and a separate runner reports a remote
-cache hit, set the repository variable `CODEX_BAZEL_RELEASES` to `true` to
-build the additional Bazel artifacts on Rust release tags. The release
-workflow selects one build-system matrix for the build, signing, and
-packaging jobs. Cargo artifacts remain the default.
-
-Once public Bazel CI passes, require the `Bazel result` check in the main
-branch ruleset. It reports the result of the full Bazel workflow.
+Only the Codex Server image jobs may publish. They require the
+power12317/codex-server repository and a matching branch or release ref.
+The main image uses ghcr.io/power12317/codex-server. The native branch uses
+ghcr.io/power12317/codex-server-native-runtime. See the
+[deployment guide](../../deploy/cpa-runtime/README.md) for version selection
+and trigger details.

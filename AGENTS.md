@@ -35,3 +35,12 @@
 ## Commit attribution
 
 - Include `Co-Authored-By: Codex <noreply@openai.com>` in commits authored by this agent.
+
+## Local build and test cleanup
+
+- Before compiling, check free space, active jobs and ownership of old outputs. Remove confirmed, inactive test binaries, intermediate files and job-specific caches from earlier runs. Preserve source, tracked fixtures, user edits, live services and unrelated or unverified data.
+- Use a unique temporary directory for each verification run. Redirect build caches, test binaries, temporary files and generated test assets there. Keep only source and required version-controlled outputs in the checkout. Do not retain test executables or intermediate build products.
+- Budget for peak disk use plus OS headroom. When capacity is tight, serialize projects, branches, architectures and test suites. Build and test one stage, remove its outputs, then check available space before proceeding. Reduce concurrency and disable unnecessary debug or incremental output. Keep all required checks.
+- Prefer the smallest compatible database and image for each check. Reuse compatible local images. Use SQLite in memory when sufficient, and run required real database versions one at a time with minimal fixtures, bounded temporary storage and task-specific resources. Use multi-stage builds and avoid loading test images unless execution requires them.
+- On success, failure or cancellation, stop job-owned processes and remove temporary binaries, caches, generated assets, test databases, containers, volumes, image tags and build layers created for verification. Use exit cleanup and check for leftovers after interruptions. Never prune shared caches, volumes or images indiscriminately.
+- Verify the Git state, disk space and absence of test artifacts before handoff. Keep only concise redacted verification evidence outside the checkout. Report any resource that could not be safely removed.

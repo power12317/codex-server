@@ -124,11 +124,8 @@ def bazel_args_with_remote_config(
             for arg in configured_args[:separator_idx]
         ):
             cache_args.append("--remote_max_connections=20")
-        if (
-            env.get("GITHUB_EVENT_NAME") != "push"
-            or env.get("GITHUB_REF") != "refs/heads/main"
-        ):
-            cache_args.append("--remote_upload_local_results=false")
+        # A caller-supplied cache is always read-only, including on main.
+        cache_args.append("--remote_upload_local_results=false")
     return [
         *configured_args[:separator_idx],
         *cache_args,

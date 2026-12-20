@@ -1,4 +1,4 @@
-//! Model-only CPA extension boundary, without a ThreadManager or tool runtime.
+//! CPA inference without an agent loop. Only explicit hosted video reads run here.
 mod analytics;
 mod contexts;
 mod delivery;
@@ -8,6 +8,7 @@ mod login;
 mod response_stream;
 pub(crate) mod session_instructions;
 mod upstream;
+mod video;
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::ConnectionRequestId;
 use crate::outgoing_message::OutgoingMessageSender;
@@ -24,7 +25,7 @@ use std::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 pub(crate) use upstream::record as record_request;
 
-const UPSTREAM: &str = "cc02805fc5bdf6690c3aae14678d5785c55909f8";
+const UPSTREAM: &str = "a4b1d1879f9bb9f082e6930a55fdacea9a747cca";
 
 type BridgeResult<T> = std::result::Result<T, JSONRPCErrorError>;
 pub(crate) struct CpaBridge {
@@ -155,7 +156,9 @@ impl CpaBridge {
             params.request_id.clone(),
             diagnostics_rx,
         );
-        observation.set_analytics(self.analytics.exchange(id.connection_id.0));
+        if params.video.is_none() {
+            observation.set_analytics(self.analytics.exchange(id.connection_id.0));
+        }
         observation.record(
             "cpa.request.start",
             json!({
@@ -284,6 +287,12 @@ impl CpaBridge {
         {
             return Err(failure(400, "CPA requires the managed OpenAI provider"));
         }
+        if params.video.is_some() {
+            let delivery = video::Delivery {
+                observation: observation.as_ref(),
+            };
+            return video::run(self, params, session, delivery).await;
+        }
         let image_endpoint = params.image_api == Some(CpaImageApi::Images);
         if image_endpoint {
             codex_http_client::observation::observe_transport(
@@ -346,6 +355,7 @@ impl CpaBridge {
 
 pub(crate) fn capabilities() -> CpaCapabilitiesReadResponse {
     CpaCapabilitiesReadResponse {
+        video_read: true,
         runtime_version: env!("CARGO_PKG_VERSION").into(),
         upstream_revision: UPSTREAM.into(),
         manual_oauth: true,
@@ -416,7 +426,8 @@ fn native_failure(error: &codex_protocol::error::CodexErr) -> JSONRPCErrorError 
 }
 
 fn validate(params: &CpaInferenceStartParams) -> BridgeResult<()> {
-    session_instructions::validate(params, true)?;
+    video::validate(params)?;
+    session_instructions::validate(params, params.video.is_none())?;
     if params.capture_ticket_snapshot == Some(true) {
         return Err(failure(
             400,

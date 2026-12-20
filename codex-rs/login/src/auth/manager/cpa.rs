@@ -61,7 +61,11 @@ pub struct CpaCredentialFile {
 }
 
 impl CpaCredentialFile {
-    fn write_tokens_locked(path: &std::path::Path, auth: &AuthDotJson) -> io::Result<()> {
+    fn write_tokens_locked(
+        path: &std::path::Path,
+        auth: &AuthDotJson,
+        oauth_plan: Option<String>,
+    ) -> io::Result<()> {
         let mut value: Value =
             serde_json::from_slice(&std::fs::read(&path)?).map_err(io::Error::other)?;
         if !enabled(&value) {
@@ -78,6 +82,9 @@ impl CpaCredentialFile {
         value["account_id"] = json!(tokens.account_id);
         value["email"] = json!(tokens.id_token.email);
         value["last_refresh"] = json!(auth.last_refresh);
+        if let Some(plan) = oauth_plan {
+            value["plan_type"] = Value::String(plan);
+        }
         if let Ok(Some(expired)) = parse_jwt_expiration(&tokens.access_token) {
             value["expired"] = json!(expired);
         }
@@ -109,7 +116,31 @@ impl CpaCredentialFile {
     }
 
     pub fn save_tokens(&self, tokens: TokenData) -> io::Result<()> {
-        self.save(&auth_json(tokens, Some(Utc::now())))
+        // Only explicit claims from this OAuth exchange may change the displayed plan.
+        let plan = tokens
+            .id_token
+            .get_chatgpt_plan_type_raw()
+            .filter(|plan| !plan.trim().is_empty())
+            .or_else(|| {
+                let access = parse_chatgpt_jwt_claims(&tokens.access_token).ok()?;
+                if access
+                    .chatgpt_account_id
+                    .as_ref()
+                    .is_some_and(|id| Some(id) != tokens.account_id.as_ref())
+                {
+                    return None;
+                }
+                access
+                    .get_chatgpt_plan_type_raw()
+                    .filter(|plan| !plan.trim().is_empty())
+            });
+        self.save_with_plan(&auth_json(tokens, Some(Utc::now())), plan)
+    }
+
+    fn save_with_plan(&self, auth: &AuthDotJson, plan: Option<String>) -> io::Result<()> {
+        let path = canonical_credential_path(&self.path)?;
+        let _lock = CredentialLock::acquire(&path)?;
+        Self::write_tokens_locked(&path, auth, plan)
     }
 
     pub(super) async fn auth(&self, route: &AuthRouteConfig) -> io::Result<Option<CodexAuth>> {
@@ -150,9 +181,7 @@ impl AuthStorageBackend for CpaCredentialFile {
     }
 
     fn save(&self, auth: &AuthDotJson) -> io::Result<()> {
-        let path = canonical_credential_path(&self.path)?;
-        let _lock = CredentialLock::acquire(&path)?;
-        Self::write_tokens_locked(&path, auth)
+        self.save_with_plan(auth, None)
     }
 
     fn compare_and_save(
@@ -172,7 +201,7 @@ impl AuthStorageBackend for CpaCredentialFile {
                 "CPA credentials changed before refresh commit",
             ));
         }
-        Self::write_tokens_locked(&path, auth)
+        Self::write_tokens_locked(&path, auth, None)
     }
 
     fn delete_for_logout(&self, _grants: Option<&mut Vec<AuthDotJson>>) -> io::Result<bool> {

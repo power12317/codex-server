@@ -1,9 +1,11 @@
 # Overlay for CPA's docker-compose.codex.yml. The service name must match its base file.
 services:
   codex-server:
+    environment:
+      TZ: Asia/Singapore
     volumes:
       - type: bind
-        source: /etc/localtime
+        source: /usr/share/zoneinfo/Asia/Singapore
         target: /etc/localtime
         read_only: true
         bind:

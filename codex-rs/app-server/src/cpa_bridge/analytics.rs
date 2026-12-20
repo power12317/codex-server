@@ -1192,6 +1192,7 @@ mod projection {
             guardian_v2_enabled: metadata["auto_review_enabled"].as_bool().unwrap_or(false),
             multi_agent_version: codex_protocol::protocol::MultiAgentVersion::V1,
             sandbox_network_access: permission_profile.network_sandbox_policy().is_enabled(),
+            windows_mxc_opt_out: config.windows_mxc_opt_out,
             collaboration_mode: ModeKind::Default,
             personality: None,
             workspace_kind: metadata["workspace_kind"].as_str().map(str::to_owned),

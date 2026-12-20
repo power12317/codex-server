@@ -135,8 +135,37 @@ pub async fn upload_openai_file<Open, OpenFuture, Contents>(
     client_pool: &RouteAwareClientPool,
     file_name: String,
     file_size_bytes: u64,
+    open_contents: Open,
+    hosted_upload: Option<&HostedFileUploadContext>,
+) -> Result<UploadedOpenAiFile, OpenAiFileError>
+where
+    Open: FnMut() -> OpenFuture,
+    OpenFuture: Future<Output = std::io::Result<Contents>>,
+    Contents: Stream<Item = std::io::Result<Bytes>> + Send + 'static,
+{
+    upload_file(
+        base_url,
+        auth,
+        client_pool,
+        file_name,
+        file_size_bytes,
+        open_contents,
+        hosted_upload,
+        false,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn upload_file<Open, OpenFuture, Contents>(
+    base_url: &str,
+    auth: &dyn AuthProvider,
+    client_pool: &RouteAwareClientPool,
+    file_name: String,
+    file_size_bytes: u64,
     mut open_contents: Open,
     hosted_upload: Option<&HostedFileUploadContext>,
+    video: bool,
 ) -> Result<UploadedOpenAiFile, OpenAiFileError>
 where
     Open: FnMut() -> OpenFuture,
@@ -201,6 +230,18 @@ where
             source,
         })?;
 
+    if video
+        && !crate::video::allowed_upload(
+            &create_payload.file_id,
+            &create_payload.upload_url,
+            create_payload.upload_headers.as_ref(),
+        )
+    {
+        return Err(OpenAiFileError::UploadFailed {
+            file_id: String::new(),
+            message: "Invalid video upload destination".into(),
+        });
+    }
     let upload_host = url::Url::parse(&create_payload.upload_url)
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned))
@@ -338,7 +379,8 @@ where
         };
         retry_delay = server_delay
             .unwrap_or_else(|| codex_client::backoff(Duration::from_millis(125), attempt));
-        let will_retry = retryable
+        let will_retry = !video
+            && retryable
             && attempt < MAX_BLOB_UPLOAD_ATTEMPTS
             && retry_delay < deadline.saturating_duration_since(Instant::now());
         let event_name = if will_retry {

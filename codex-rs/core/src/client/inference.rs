@@ -13,6 +13,7 @@ mod input;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct NativeRequestControls {
+    pub(super) private_video: bool,
     pub tool_choice: Option<Value>,
     pub include: Option<Vec<String>>,
     pub format: Option<codex_api::ResponsesTextFormat>,
@@ -132,6 +133,7 @@ impl InferenceRequest {
             }
         }
         let controls = NativeRequestControls {
+            private_video: false,
             tool_choice: tools.choice,
             include: optional(Some(request), "include")?,
             format,
@@ -227,4 +229,12 @@ fn validate_state(request: &Map<String, Value>) -> anyhow::Result<()> {
     let _: Option<bool> = optional(Some(request), "stream")?;
     let _ = object(request, "client_metadata")?;
     Ok(())
+}
+
+/// Check the same business input parser before reserving an upload.
+pub fn validate_video_request(
+    config: &crate::config::Config,
+    request: &Map<String, Value>,
+) -> anyhow::Result<()> {
+    InferenceRequest::parse(config, request).map(|_| ())
 }

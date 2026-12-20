@@ -18,7 +18,8 @@ from typing import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_SCRIPT = REPO_ROOT / "codex-cli" / "scripts" / "build_npm_package.py"
-WORKFLOW_NAME = ".github/workflows/rust-release.yml"
+# Read upstream build artifacts only. This fork has no npm publishing workflow.
+UPSTREAM_WORKFLOW = ".github/workflows/rust-release.yml"
 GITHUB_REPO = "openai/codex"
 BINARY_TARGETS = (
     "x86_64-unknown-linux-musl",
@@ -157,7 +158,9 @@ def resolve_release_workflow(version: str) -> dict:
             "--json",
             "workflowName,url,headSha",
             "--workflow",
-            WORKFLOW_NAME,
+            UPSTREAM_WORKFLOW,
+            "--repo",
+            GITHUB_REPO,
             "--jq",
             "first(.[])",
         ],

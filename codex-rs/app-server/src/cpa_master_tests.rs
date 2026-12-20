@@ -95,7 +95,7 @@ async fn local_bridge_accepts_messages_larger_than_default_limits() -> anyhow::R
         shutdown: CancellationToken::new(),
         root: directory.path().to_owned(),
         state: directory.path().to_owned(),
-        workers: Mutex::default(),
+        workers: Arc::default(),
         logins: Mutex::default(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -161,4 +161,109 @@ async fn local_bridge_accepts_messages_larger_than_default_limits() -> anyhow::R
     let _ = shutdown_tx.send(());
     server.await??;
     result
+}
+
+/// Exercise deletion guards with valid proof even for paths that must be rejected.
+#[tokio::test]
+async fn cpa_cleanup_rejects_noncanonical_paths_and_conflicting_logins() -> anyhow::Result<()> {
+    let temp = tempfile::TempDir::new()?;
+    let root = std::fs::canonicalize(temp.path())?;
+    let master = Master {
+        shutdown: CancellationToken::new(),
+        root: root.join("auth"),
+        state: root.join("state"),
+        workers: Arc::default(),
+        logins: Mutex::default(),
+    };
+    std::fs::create_dir(&master.root)?;
+    std::fs::create_dir(&master.state)?;
+    let marked = json!({"type":"codex","auth_kind":"oauth","disabled":true,
+        "codex_cli":{"enabled":false},"cpa_oauth_cleanup_login_id":"requested"});
+    for id in [
+        "formal.json",
+        "a37a49cd-f7a1-751c-b83b-34f628e839e0.json",
+        "a37a49cd-f7a1-451c-083b-34f628e839e0.json",
+        "A37A49CD-F7A1-451C-B83B-34F628E839E0.json",
+        "a37a49cdf7a1451cb83b34f628e839e0.json",
+        "nested/b37a49cd-f7a1-451c-b83b-34f628e839e0.json",
+    ] {
+        std::fs::create_dir_all(master.root.join(id).parent().unwrap())?;
+        std::fs::write(master.root.join(id), serde_json::to_vec(&marked)?)?;
+        std::fs::write(master.root.join(format!("{id}.lock")), "")?;
+        std::fs::create_dir_all(master.state.join(id))?;
+        assert!(
+            master.cleanup_oauth_home(id, "requested").await.is_err(),
+            "{id}"
+        );
+        assert!(master.state.join(id).is_dir());
+    }
+    let id = "d37a49cd-f7a1-451c-b83b-34f628e839e0.json";
+    std::fs::write(master.root.join(id), serde_json::to_vec(&marked)?)?;
+    std::fs::write(master.root.join(format!("{id}.lock")), "")?;
+    std::fs::create_dir(master.state.join(id))?;
+    for (login, owner) in [("another", id), ("requested", "formal.json")] {
+        *master.logins.lock().await = HashMap::from([(login.into(), owner.into())]);
+        assert!(master.cleanup_oauth_home(id, "requested").await.is_err());
+        assert!(master.state.join(id).is_dir());
+    }
+    master.logins.lock().await.clear();
+    let (watcher, first, duplicate) = tokio::join!(
+        master.reload(None),
+        master.cleanup_oauth_home(id, "requested"),
+        master.cleanup_oauth_home(id, "requested"),
+    );
+    watcher?;
+    first?;
+    duplicate?;
+    assert!(!master.state.join(id).try_exists()?);
+    assert!(master.state.join("formal.json").is_dir());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cpa_cleanup_never_follows_linked_credentials_locks_or_homes() -> anyhow::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::TempDir::new()?;
+    let root = fs::canonicalize(temp.path())?;
+    let master = Master {
+        shutdown: CancellationToken::new(),
+        root: root.join("auth"),
+        state: root.join("state"),
+        workers: Arc::default(),
+        logins: Mutex::default(),
+    };
+    fs::create_dir(&master.root)?;
+    fs::create_dir(&master.state)?;
+    let id = "f37a49cd-f7a1-451c-b83b-34f628e839e0.json";
+    let home = master.state.join(id);
+    let permanent = master.state.join("formal.json");
+    fs::create_dir(&home)?;
+    fs::create_dir(&permanent)?;
+    fs::write(permanent.join("keep"), "identity")?;
+    let file = master.root.join(id);
+    let lock = master.root.join(format!("{id}.lock"));
+    fs::write(
+        &file,
+        serde_json::to_vec(&json!({"type":"codex","auth_kind":"oauth",
+        "disabled":true,"codex_cli":{"enabled":false},"cpa_oauth_cleanup_login_id":"login"}))?,
+    )?;
+    fs::write(&lock, "")?;
+    for path in [&file, &lock] {
+        let original = root.join("original");
+        fs::rename(path, &original)?;
+        symlink(&original, path)?;
+        assert!(master.cleanup_oauth_home(id, "login").await.is_err());
+        assert!(home.is_dir());
+        fs::remove_file(path)?;
+        fs::rename(&original, path)?;
+    }
+    fs::remove_dir(&home)?;
+    symlink(&permanent, &home)?;
+    assert!(master.cleanup_oauth_home(id, "login").await.is_err());
+    assert!(home.is_symlink());
+    assert_eq!(fs::read_to_string(permanent.join("keep"))?, "identity");
+    Ok(())
 }

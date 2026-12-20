@@ -45,10 +45,6 @@ impl InferenceSession {
                 }
             })
     }
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "one logical thread leases its native cache while streaming; independent threads remain concurrent"
-    )]
     pub async fn execute_with_session_instructions(
         &self,
         config: &Config,
@@ -56,6 +52,33 @@ impl InferenceSession {
         request: &Map<String, Value>,
         observer: Arc<dyn InferenceObserver>,
         control: Option<InferenceSessionInstructions>,
+    ) -> std::result::Result<(), InferenceExecutionError> {
+        self.execute_bound(config, model, request, observer, control, None)
+            .await
+    }
+    pub async fn execute_video_round(
+        &self,
+        config: &Config,
+        model: &ModelInfo,
+        request: &Map<String, Value>,
+        observer: Arc<dyn InferenceObserver>,
+        owner: codex_login::AuthOwner,
+    ) -> std::result::Result<(), InferenceExecutionError> {
+        self.execute_bound(config, model, request, observer, None, Some(owner))
+            .await
+    }
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "one logical thread leases its native cache while streaming; independent threads remain concurrent"
+    )]
+    async fn execute_bound(
+        &self,
+        config: &Config,
+        model: &ModelInfo,
+        request: &Map<String, Value>,
+        observer: Arc<dyn InferenceObserver>,
+        control: Option<InferenceSessionInstructions>,
+        video_owner: Option<codex_login::AuthOwner>,
     ) -> std::result::Result<(), InferenceExecutionError> {
         let previous_epoch = self.continuation_epoch.fetch_add(1, Ordering::SeqCst);
         let epoch = previous_epoch.wrapping_add(1);
@@ -84,7 +107,9 @@ impl InferenceSession {
         let prewarm_only = request.controls.generate == Some(false);
         let prompt = Arc::new(request.prompt);
         let mut configured_client = self.client.clone();
-        configured_client.request_controls = Some(Arc::new(request.controls));
+        let mut controls = request.controls;
+        controls.private_video = video_owner.is_some();
+        configured_client.request_controls = Some(Arc::new(controls));
         let telemetry = SessionTelemetry::new(
             ThreadId::from_string(&self.metadata.thread_id)
                 .map_err(|error| CodexErr::InvalidRequest(error.to_string()))?,
@@ -140,7 +165,8 @@ impl InferenceSession {
         } else {
             observer.clone()
         };
-        client.turn_state = self.turn_state.clone();
+        client.turn_state.owner = client.client.auth_owner();
+        client.turn_state.token = self.turn_state.clone();
         let transport_observer: Arc<dyn TransportObserver> = if control.is_some() {
             Arc::new(ManagedTransport {
                 observer: observer.clone(),
@@ -151,7 +177,8 @@ impl InferenceSession {
         };
         let sample = async {
             let mut peer_size_fallback_used = false;
-            let mut expected_auth_owner = None;
+            let video_http = video_owner.is_some();
+            let mut expected_auth_owner = video_owner;
             loop {
                 let stream = client
                     .stream_once(
@@ -208,7 +235,8 @@ impl InferenceSession {
                         })
                         .into());
                 }
-                if !prewarm_only
+                if !video_http
+                    && !prewarm_only
                     && !peer_size_fallback_used
                     && failure.is_peer_websocket_size_rejection()
                 {
