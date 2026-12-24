@@ -242,8 +242,7 @@ impl InferenceSession {
             config.workspace_routing_context(),
             Vec::new(),
         );
-        client.api_key_cyber_access_programs =
-            crate::cyber_access_program::ApiKeyCyberAccessPrograms::from_config(config);
+        client.cyber_policy = crate::cyber_access_program::SessionPolicy::for_inference(config);
         let mut metadata = CodexResponsesMetadata::new(
             installation_id.into(),
             mapped.session_id,

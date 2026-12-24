@@ -216,6 +216,13 @@ impl CatalogRequestProcessor {
             .map(|response| Some(response.into()))
     }
 
+    pub(crate) async fn connection_initialized(&self) {
+        // A daemon can outlive edits to the model_catalog_json file it loaded at startup.
+        if self.config.model_catalog.is_some() {
+            self.model_catalog.invalidate().await;
+        }
+    }
+
     pub(crate) async fn model_list(
         &self,
         params: ModelListParams,
@@ -255,7 +262,7 @@ impl CatalogRequestProcessor {
                 .check_thread_model_provider(&config)
                 .await
                 .map_err(|err| config_load_error(&err))?;
-            if let Err(error) = gateway.resolve_access_token().await {
+            if let Err(error) = gateway.ensure_authenticated().await {
                 let current = self
                     .config_manager
                     .load_non_project_config_with_provider(params.model_provider.as_deref())

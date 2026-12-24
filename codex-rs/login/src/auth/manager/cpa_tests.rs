@@ -317,6 +317,71 @@ async fn cpa_cached_reload_reports_read_failure_without_replacing_owner() -> any
     Ok(())
 }
 
+#[tokio::test]
+async fn cpa_rotation_locks_before_exchange_and_preserves_other_grants() -> anyhow::Result<()> {
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::path;
+
+    let (_home, file, manager) = cpa_reload_fixture().await?;
+    let CodexAuth::Chatgpt(auth) = manager.auth_cached().expect("assigned login") else {
+        anyhow::bail!("unexpected login");
+    };
+    let mut value = file.read()?;
+    value["siwc"] = json!({"refresh_token":"independent"});
+    std::fs::write(&file.path, serde_json::to_vec(&value)?)?;
+    let server = MockServer::start().await;
+    let lock_path = file.path.with_extension("json.lock");
+    let mut tokens = auth.current_token_data().expect("assigned tokens");
+    tokens.oauth_provenance = Some(AccountOAuthProvenance {
+        issuer: server.uri(),
+        client_id: "test".to_string(),
+    });
+    assert_eq!(
+        refresh_token_endpoint(tokens.oauth_provenance.as_ref()),
+        format!("{}/oauth/token", server.uri())
+    );
+    Mock::given(path("/oauth/token"))
+        .respond_with(move |_: &wiremock::Request| {
+            let lock = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&lock_path)
+                .unwrap();
+            assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+            ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": cpa_reload_token("after"), "refresh_token": "rotated",
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    manager
+        .refresh_and_persist_chatgpt_token(&auth, tokens.clone(), RefreshReason::Forced)
+        .await?;
+    let mut saved = file.read()?;
+    assert_eq!(saved["refresh_token"], "rotated");
+    assert_eq!(saved["siwc"]["refresh_token"], "independent");
+    // A stale worker cannot exchange the old grant a second time.
+    assert!(
+        file.clone()
+            .rotate(auth.clone(), tokens.clone(), RefreshReason::Forced)
+            .await
+            .is_err()
+    );
+    saved["codex_cli"]["enabled"] = json!(false);
+    std::fs::write(&file.path, serde_json::to_vec(&saved)?)?;
+    tokens.access_token = cpa_reload_token("after");
+    tokens.refresh_token = "rotated".to_string();
+    assert!(
+        file.rotate(auth, tokens, RefreshReason::Forced)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
 #[test]
 fn cpa_refresh_rejects_a_changed_credential_grant() {
     let home = tempfile::TempDir::new().unwrap();

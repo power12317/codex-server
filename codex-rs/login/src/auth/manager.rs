@@ -1871,37 +1871,47 @@ fn persist_rotation(
     provenance: Option<AccountOAuthProvenance>,
     response: RefreshResponse,
 ) -> std::io::Result<(AuthDotJson, bool)> {
-    let matches = |auth: &AuthDotJson| {
-        auth.resolved_mode() == AuthMode::Chatgpt
-            && auth.tokens.as_ref().is_some_and(|tokens| {
-                same_login_for_persistence(expected, tokens)
-                    && tokens.refresh_token == expected.refresh_token
-                    && tokens.access_token == expected.access_token
-            })
-    };
-    storage.rotate_grant(matches, |auth| {
-        let RefreshResponse {
-            id_token,
-            access_token,
-            refresh_token,
-        } = &response;
-        let tokens = auth
-            .tokens
-            .as_mut()
-            .ok_or_else(|| std::io::Error::other("Token data is not available."))?;
-        tokens.oauth_provenance = provenance.clone();
-        if let Some(id_token) = id_token {
-            tokens.id_token = parse_chatgpt_jwt_claims(id_token).map_err(std::io::Error::other)?;
-        }
-        if let Some(access_token) = access_token {
-            tokens.access_token.clone_from(access_token);
-        }
-        if let Some(refresh_token) = refresh_token {
-            tokens.refresh_token.clone_from(refresh_token);
-        }
-        auth.last_refresh = Some(Utc::now());
-        Ok(())
-    })
+    storage.rotate_grant(
+        |auth| matches_rotation(auth, expected),
+        |auth| apply_rotation(auth, &provenance, &response),
+    )
+}
+
+fn matches_rotation(auth: &AuthDotJson, expected: &TokenData) -> bool {
+    auth.resolved_mode() == AuthMode::Chatgpt
+        && auth.tokens.as_ref().is_some_and(|tokens| {
+            same_login_for_persistence(expected, tokens)
+                && tokens.refresh_token == expected.refresh_token
+                && tokens.access_token == expected.access_token
+        })
+}
+
+fn apply_rotation(
+    auth: &mut AuthDotJson,
+    provenance: &Option<AccountOAuthProvenance>,
+    response: &RefreshResponse,
+) -> std::io::Result<()> {
+    let RefreshResponse {
+        id_token,
+        access_token,
+        refresh_token,
+    } = response;
+    let tokens = auth
+        .tokens
+        .as_mut()
+        .ok_or_else(|| std::io::Error::other("Token data is not available."))?;
+    tokens.oauth_provenance = provenance.clone();
+    if let Some(id_token) = id_token {
+        tokens.id_token = parse_chatgpt_jwt_claims(id_token).map_err(std::io::Error::other)?;
+    }
+    if let Some(access_token) = access_token {
+        tokens.access_token.clone_from(access_token);
+    }
+    if let Some(refresh_token) = refresh_token {
+        tokens.refresh_token.clone_from(refresh_token);
+    }
+    auth.last_refresh = Some(Utc::now());
+    Ok(())
 }
 
 async fn refresh_saved_oauth(
@@ -4085,6 +4095,13 @@ impl AuthManager {
             .map_err(|_| std::io::Error::other("Refresh progress is unavailable."))?
             .replace(tokens.clone());
         let result: Result<(), RefreshTokenError> = async {
+            if let Some(file) = self.cpa_file.clone() {
+                // A cancelled inference must not drop an in-flight rotation before writeback.
+                let auth = auth.clone();
+                return tokio::spawn(async move { file.rotate(auth, tokens, reason).await })
+                    .await
+                    .map_err(std::io::Error::other)?;
+            }
             let (refresh_response, provenance) = refresh_saved_oauth(auth, &tokens, reason).await?;
             let storage = Arc::clone(auth.storage());
             let originator = codex_otel::auth_storage::AuthStorageOriginator::current();

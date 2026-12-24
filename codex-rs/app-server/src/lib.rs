@@ -162,6 +162,8 @@ mod turn_cost_worker;
 mod turn_metadata;
 mod user_verification;
 mod user_verification_response;
+mod voice_backend;
+pub use voice_backend::cli_voice_gateway;
 
 pub use crate::code_mode_host::AppServerCodeModeHostArgs;
 pub use crate::code_mode_host::CodeModeHostTransport;
@@ -585,7 +587,7 @@ pub async fn run_main_with_transport_options(
         arg0_paths.clone(),
         Arc::new(NoopThreadConfigLoader),
     )
-    .with_mcp_launch_cwds(runtime_options.plugin_mcp_launch.into_cwds()?);
+    .with_mcp_launch_settings(runtime_options.plugin_mcp_launch.into_settings()?);
     let startup = config_manager
         .load_managed_startup_config_with_cpa(startup_cwd.clone(), cpa.as_ref(), None)
         .await?;

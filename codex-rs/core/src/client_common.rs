@@ -84,6 +84,17 @@ impl Prompt {
     }
 }
 
+/// Apply the same model and provider restrictions to model requests and MCP calls.
+pub(crate) fn service_tier_for_request(
+    provider: &ModelProviderInfo,
+    model: &ModelInfo,
+    service_tier: Option<String>,
+) -> Option<String> {
+    model
+        .service_tier_for_request(service_tier)
+        .filter(|tier| provider_allows_service_tier(provider, model, tier))
+}
+
 pub(crate) fn provider_allows_service_tier(
     provider: &ModelProviderInfo,
     model: &ModelInfo,
@@ -185,7 +196,8 @@ pub(crate) fn sampling_output(event: &ResponseEvent) -> SamplingOutput {
         | ResponseEvent::SafetyBuffering(_)
         | ResponseEvent::ServerReasoningIncluded(_)
         | ResponseEvent::RateLimits(_)
-        | ResponseEvent::ModelsEtag(_) => return SamplingOutput::Status,
+        | ResponseEvent::ModelsEtag(_)
+        | ResponseEvent::ModelEtag(_) => return SamplingOutput::Status,
         ResponseEvent::Created { .. }
         | ResponseEvent::TurnModerationMetadata(_)
         | ResponseEvent::GuardianAssessment(_)
