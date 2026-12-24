@@ -312,7 +312,8 @@ pub async fn prepare_inference_request(
         &session.metadata,
         false,
     )?;
-    body.access_programs = client.request_access_programs(&parsed.prompt, setup)?;
+    body.access_programs =
+        client.request_access_programs(&parsed.prompt, setup, Some(model_info))?;
     let mut options = ResponsesHttpExecutor::new(&client)
         .build_responses_options(
             &session.session.turn_state.token,

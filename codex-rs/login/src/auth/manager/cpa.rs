@@ -61,6 +61,52 @@ pub struct CpaCredentialFile {
 }
 
 impl CpaCredentialFile {
+    // CPA disables workers under the same sidecar lock. Hold it from the
+    // last grant check through the exchange and the atomic replacement.
+    pub(super) async fn rotate(
+        mut self,
+        auth: ChatgptAuth,
+        tokens: TokenData,
+        reason: RefreshReason,
+    ) -> Result<(), RefreshTokenError> {
+        let (file, lock, original) = tokio::task::spawn_blocking(move || {
+            self.path = canonical_credential_path(&self.path)?;
+            let lock = CredentialLock::acquire(&self.path)?;
+            let original = self
+                .load()?
+                .ok_or_else(|| io::Error::other("CPA credential is disabled"))?;
+            Ok::<_, io::Error>((self, lock, original))
+        })
+        .await
+        .map_err(io::Error::other)??;
+        if !matches_rotation(&original, &tokens) {
+            return Err(io::Error::other("CPA credentials changed before refresh").into());
+        }
+        let (response, provenance) = refresh_saved_oauth(&auth, &tokens, reason).await?;
+        tokio::task::spawn_blocking(move || {
+            let _lock = lock;
+            let mut updated = original.clone();
+            apply_rotation(&mut updated, &provenance, &response)?;
+            file.compare_and_save_locked(&original, &updated)
+        })
+        .await
+        .map_err(io::Error::other)??;
+        Ok(())
+    }
+
+    fn compare_and_save_locked(
+        &self,
+        expected: &AuthDotJson,
+        auth: &AuthDotJson,
+    ) -> io::Result<()> {
+        if self.load()?.as_ref() != Some(expected) {
+            return Err(io::Error::other(
+                "CPA credentials changed before refresh commit",
+            ));
+        }
+        Self::write_tokens_locked(&self.path, auth, None)
+    }
+
     fn write_tokens_locked(
         path: &std::path::Path,
         auth: &AuthDotJson,
@@ -196,12 +242,7 @@ impl AuthStorageBackend for CpaCredentialFile {
             path: path.clone(),
             credential_id: self.credential_id.clone(),
         };
-        if canonical.load()?.as_ref() != Some(expected) {
-            return Err(io::Error::other(
-                "CPA credentials changed before refresh commit",
-            ));
-        }
-        Self::write_tokens_locked(&path, auth, None)
+        canonical.compare_and_save_locked(expected, auth)
     }
 
     fn delete_for_logout(&self, _grants: Option<&mut Vec<AuthDotJson>>) -> io::Result<bool> {

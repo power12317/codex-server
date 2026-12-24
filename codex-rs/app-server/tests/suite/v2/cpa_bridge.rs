@@ -97,9 +97,11 @@ async fn receive(ws: &mut Socket, key: &str, expected: Value) -> Result<Value> {
 }
 
 fn prepare_account(upstream: &MockServer, home: &TempDir) -> Result<()> {
+    // The provider deadline also covers response headers. Allow for delayed mocks
+    // and for the cancellation and credential-watcher tests to act first.
     MockResponsesConfig::new(&upstream.uri())
         .with_provider_name("OpenAI")
-        .with_provider_config("requires_openai_auth = true\nstream_idle_timeout_ms = 10")
+        .with_provider_config("requires_openai_auth = true\nstream_idle_timeout_ms = 5000")
         .with_root_config(&format!(
             "chatgpt_base_url = {:?}\ncli_auth_credentials_store = \"file\"",
             upstream.uri()
@@ -387,6 +389,30 @@ async fn cpa_lossless_single_inference_and_identity_contract() -> Result<()> {
         receive(&mut ws, "id", json!(3)).await?["result"],
         caps["result"]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn cpa_response_header_timeout_does_not_replay() -> Result<()> {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(120)))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    let home = TempDir::new()?;
+    let _runtime = server(&upstream, &home).await?;
+    let mut ws = connect(&home).await?;
+    send(
+        &mut ws,
+        start(json!({"model":"mock-model","stream":true,"input":[]})),
+    )
+    .await?;
+    let reply = receive(&mut ws, "id", json!(2)).await?;
+    assert_eq!(reply["error"]["data"]["httpStatus"], json!(502));
+    assert_eq!(reply["error"]["message"], "Upstream network failure");
+    upstream.verify().await;
     Ok(())
 }
 

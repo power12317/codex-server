@@ -2603,7 +2603,6 @@ dependencies = [
  "codex-protocol",
  "codex-response-debug-context",
  "codex-runtime-agent-instance",
- "codex-utils-absolute-path",
  "http 1.4.0",
  "pretty_assertions",
  "serde",
@@ -3088,7 +3087,6 @@ dependencies = [
  "codex-apply-patch",
  "codex-async-utils",
  "codex-attachment-store",
- "codex-backend-client",
  "codex-client",
  "codex-code-mode",
  "codex-config",
@@ -3432,6 +3430,7 @@ dependencies = [
  "bytes",
  "clatter",
  "codex-api",
+ "codex-async-utils",
  "codex-build-info",
  "codex-config",
  "codex-core-plugin-common",
@@ -3665,6 +3664,7 @@ dependencies = [
  "codex-analytics",
  "codex-app-server-protocol",
  "codex-config",
+ "codex-context-fragments",
  "codex-core",
  "codex-core-plugins",
  "codex-hooks",
@@ -4252,6 +4252,7 @@ dependencies = [
  "codex-utils-template",
  "codex-workload-identity",
  "core_test_support",
+ "futures",
  "http 1.4.0",
  "jsonwebtoken",
  "keyring",
@@ -5190,6 +5191,7 @@ name = "codex-sandboxing"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "codex-install-context",
  "codex-mxc-sandbox",
  "codex-network-proxy",
  "codex-otel",
@@ -7828,9 +7830,9 @@ dependencies = [
 
 [[package]]
 name = "etherparse"
-version = "0.21.1"
+version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c78ea1640fbca18d7d2c7459be6db63705ca8cce8a18be4045f4ad7a1e7c4311"
+checksum = "9d90db875d5e83c2c96b88bd943cd2ea062448f50bf92b7b5383551acce325d6"
 dependencies = [
  "arrayvec",
 ]
